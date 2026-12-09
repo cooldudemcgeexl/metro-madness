@@ -262,6 +262,7 @@ export const ILLINOIS: HubDef[] = [
   },
   // ---- MetroLink stations that aren't transit centers ----
   station("ERF", "East Riverfront", "IL", "10617"),
+  station("MAA", "MidAmerica Airport", "IL", "16488"),
 ];
 
 export const HUBS: HubDef[] = [...MISSOURI, ...ILLINOIS];
