@@ -40,11 +40,33 @@ apps/web/
 
 ## Refresh the schedule data
 
-1. Download Metro's GTFS zip and unzip it into `apps/web/data/gtfs_raw/`.
-2. In `apps/web/scripts/buildData.ts`, set `FEED_DOWNLOADED_ON` and move the sample dates in
-   `DAYS` inside the feed's service period. Check `apps/web/scripts/hubs.ts` if any transit
-   center's stop ids changed.
-3. `pnpm data:build` (about 10 s). It rewrites `apps/web/public/data/*.json`.
+A GitHub Actions workflow, [update-gtfs.yml](.github/workflows/update-gtfs.yml), does this every
+Monday. It downloads Metro's feed. If the contents changed, it rebuilds the dataset, runs
+`test:routes` for all three service days, typechecks, lints and builds the app, then commits to
+`main`. Amplify deploys from that push. If any check fails, nothing is committed and the failed run
+shows in the Actions tab. Run it by hand from the Actions tab ("Run workflow"; tick "force" to
+rebuild an unchanged feed).
+
+To do the same locally:
+
+```sh
+pnpm data:update    # download the feed; replaces apps/web/data/gtfs_raw only if the contents changed
+pnpm data:build     # rebuild apps/web/public/data (about 15 s)
+pnpm test:routes    # check the best tours leg by leg
+```
+
+`data:update` records the copy it saved in `apps/web/data/feed.json`, comparing the feed's file
+contents because Metro regenerates the zip (and its Last-Modified header) every few minutes.
+`data:build` needs no edits when the feed changes:
+
+- Sample dates: the first typical weekday, Saturday and Sunday on or after the download date.
+  "Typical" means the set of services that runs on most such dates in the feed, so holidays and
+  short temporary schedules are skipped.
+- MetroBus Illinois routes (shown with an "IL" prefix): bus routes that serve Illinois hubs and no
+  Missouri hub.
+- Hubs: [`apps/web/scripts/hubs.ts`](apps/web/scripts/hubs.ts) lists GTFS stop ids. If Metro
+  renumbers a stop, the build stops with "hub XYZ: unknown stop 1234", and the weekly workflow
+  fails before committing. Fix the id in `hubs.ts`.
 
 ## Deploy
 
@@ -52,5 +74,5 @@ Hosted on AWS Amplify. Connect the repository in the Amplify console and it pick
 [amplify.yml](amplify.yml): Node from `.nvmrc`, pnpm from `packageManager` in `package.json`, then
 `pnpm build`, publishing `apps/web/dist`.
 
-The build is fully static (about 11 MB, mostly the schedule data). Amplify does not run the data
-pipeline, so rebuild and commit `apps/web/public/data` when the feed changes.
+The build is fully static (about 36 MB, mostly the schedule data). Amplify does not run the data
+pipeline; the weekly workflow commits `apps/web/public/data` when the feed changes.
