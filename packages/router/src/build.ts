@@ -20,7 +20,7 @@ export {
 } from "./build/options.ts";
 export { readGtfsFeed, type GtfsFeed, type ReadFeedFile } from "./build/gtfs/feed.ts";
 export { parseCsv, type CsvRecord } from "./build/gtfs/csv.ts";
-export { activeServiceIds, servicePeriod } from "./build/gtfs/calendar.ts";
+export { activeServiceIds, servicePeriod, typicalServiceDate } from "./build/gtfs/calendar.ts";
 export type { HubDefinition } from "./build/model/hubs.ts";
 export type { RouteFlagger } from "./build/model/routes.ts";
 export type { CommonFile, DayFile, HubAttributes } from "./dataset/types.ts";

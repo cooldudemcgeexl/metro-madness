@@ -1,0 +1,69 @@
+# Weekly: download Metro's GTFS feed and, if Metro published new data, rebuild the app's dataset,
+# check it, and commit it to main. Amplify deploys the app from that push.
+name: Update Metro GTFS
+
+on:
+  schedule:
+    - cron: "23 11 * * 1" # Mondays 11:23 UTC (5:23 AM in St. Louis during standard time)
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Rebuild even if the feed hasn't changed
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-gtfs
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4 # pnpm version from package.json "packageManager"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Check Metro's feed
+        id: feed
+        run: pnpm data:update ${{ inputs.force && '--force' || '' }}
+
+      - name: Rebuild the dataset
+        if: steps.feed.outputs.changed == 'true'
+        run: pnpm data:build
+
+      # Fails the run (and leaves main untouched) if the new data can't produce complete tours.
+      - name: Check routes on every service day
+        if: steps.feed.outputs.changed == 'true'
+        run: |
+          pnpm test:routes wk 4000
+          pnpm test:routes sat 4000
+          pnpm test:routes sun 4000
+
+      - name: Typecheck, lint and build the app
+        if: steps.feed.outputs.changed == 'true'
+        run: pnpm check && pnpm build
+
+      - name: Commit and push
+        if: steps.feed.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add apps/web/data apps/web/public/data
+          if git diff --cached --quiet; then
+            echo "Nothing to commit."
+            exit 0
+          fi
+          git commit -m "Update Metro GTFS feed (service ${{ steps.feed.outputs.period }})"
+          git push

@@ -9,6 +9,7 @@
     "build": "pnpm --filter @metro-madness/web build",
     "preview": "pnpm --filter @metro-madness/web preview",
     "data:build": "pnpm --filter @metro-madness/web data:build",
+    "data:update": "pnpm --filter @metro-madness/web data:update",
     "test:routes": "pnpm --filter @metro-madness/web test:routes",
     "typecheck": "tsc -b",
     "lint": "oxlint",
