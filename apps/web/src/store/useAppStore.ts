@@ -1,6 +1,11 @@
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
-import type { ProfileTable, TourCandidate, TourOptions } from "@metro-madness/router";
+import {
+  hasFixedFinish,
+  type ProfileTable,
+  type TourCandidate,
+  type TourOptions,
+} from "@metro-madness/router";
 import { cancelSearch, startSearch } from "../engine/searchClient.ts";
 import { fetchCommon, fetchDay } from "../data/load.ts";
 import type { Common, DayData, DayKey } from "../data/types.ts";
@@ -327,7 +332,7 @@ export const useAppStore = create<AppState>()(
           // move the target past the next/previous *stopped* target so the change is visible
           const order = p.order.slice();
           const stopped = new Set(p.x.stages.map((stage) => stage.toHub));
-          const lim = order.length - (p.o.finishHub >= 0 ? 1 : 0);
+          const lim = order.length - (hasFixedFinish(p.o) ? 1 : 0);
           let j = oi + d;
           while (j >= 1 && j < lim && !stopped.has(order[j])) j += d;
           j = Math.max(1, Math.min(lim - 1, j));

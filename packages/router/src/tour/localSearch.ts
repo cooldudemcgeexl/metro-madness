@@ -1,13 +1,15 @@
 // Phase 2 of the search: polish a tour order with local search.
 //
-// Two neighbourhoods are tried, first-improvement style (take the first change that lowers the
+// Three neighbourhoods are tried, first-improvement style (take the first change that lowers the
 // cost, then start over):
 //
-//   1. Relocate: move one hub to another position.
-//   2. 2-opt:    reverse a contiguous run of hubs.
+//   1. Finish swap: with several finish candidates, swap the finish hub with another candidate.
+//   2. Relocate:    move one hub to another position.
+//   3. 2-opt:       reverse a contiguous run of hubs.
 //
-// Relocation is tried first because it is cheaper and finds most gains; 2-opt only runs when no
-// relocation helps. The loop ends at a local optimum or at the deadline.
+// They're tried cheapest first: a finish swap has at most one try per candidate, relocation finds
+// most gains, and 2-opt only runs when nothing else helps. The loop ends at a local optimum or at
+// the deadline.
 
 import type { ProfileTable } from "../dataset/profileTable.ts";
 import { evaluateTour, type TourEvaluation } from "./evaluate.ts";
@@ -42,6 +44,7 @@ export function localSearch(
   let improved = true;
   while (improved && now() < deadline) {
     improved =
+      firstImprovingFinishSwap(options, order, range, tryCandidate) ||
       firstImprovingRelocation(order, range, tryCandidate) ||
       firstImproving2Opt(order, range, tryCandidate);
   }
@@ -50,6 +53,27 @@ export function localSearch(
 
 type Range = { first: number; end: number };
 type CandidateTest = (candidate: number[]) => boolean;
+
+/**
+ * With more than one finish candidate, try swapping the finish hub (the last position) with each
+ * other candidate in the order; stop at the first improvement. The start never becomes the finish.
+ */
+function firstImprovingFinishSwap(
+  options: TourOptions,
+  order: number[],
+  range: Range,
+  tryCandidate: CandidateTest,
+): boolean {
+  if (options.finishHubs.length < 2) return false;
+  const last = order.length - 1;
+  for (let position = range.first; position < range.end; position++) {
+    if (!options.finishSet.has(order[position]) || order[position] === order[0]) continue;
+    const swapped = order.slice();
+    [swapped[position], swapped[last]] = [swapped[last], swapped[position]];
+    if (tryCandidate(swapped)) return true;
+  }
+  return false;
+}
 
 /** Try moving each movable hub to each other movable position; stop at the first improvement. */
 function firstImprovingRelocation(

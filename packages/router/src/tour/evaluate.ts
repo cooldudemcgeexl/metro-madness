@@ -1,10 +1,11 @@
 // Timing a tour.
 //
 // A tour is described by an *order*: a permutation of the required hubs, starting at the start
-// hub (and ending at the finish hub, if there is one). Evaluating it walks the order from the
-// start, taking the earliest journey to each next hub. Hubs that were already covered on the way
-// (because an earlier journey stopped at or rode through them) are skipped, and the walk stops
-// as soon as every required hub is covered. So the order is a *priority list*, not a literal
+// hub and, if the finish is fixed, ending at its finish hub (one of the finish candidates).
+// Evaluating it walks the order from the start, taking the earliest journey to each next hub. Hubs
+// that were already covered on the way (because an earlier journey stopped at or rode through
+// them) are skipped, and the walk stops as soon as every required hub but the finish is covered;
+// then it travels to the finish. So the order is a *priority list*, not a literal
 // itinerary: the same order can produce fewer stages than it has hubs.
 
 import {
@@ -12,7 +13,7 @@ import {
   earliestArrival,
   type ProfileTable,
 } from "../dataset/profileTable.ts";
-import type { TourOptions } from "./options.ts";
+import { finishHubOf, type TourOptions } from "./options.ts";
 
 /** One journey of a timed tour, from one hub to the next. */
 export interface TourStage {
@@ -72,17 +73,18 @@ export function evaluateTour(
   departAt: number,
   evaluateOptions: EvaluateOptions = {},
 ): TourEvaluation {
-  const tour = new TourInProgress(table, order[0], departAt, options, evaluateOptions);
+  const finishHub = finishHubOf(options, order);
+  if (finishHub >= 0 && !options.finishSet.has(finishHub)) return INFEASIBLE;
+  const tour = new TourInProgress(table, order[0], finishHub, departAt, options, evaluateOptions);
 
   for (let position = 1; position < order.length; position++) {
     if (tour.coveredAll()) break;
     const hub = order[position];
-    if (hub === options.finishHub || tour.hasCovered(hub)) continue;
+    if (hub === finishHub || tour.hasCovered(hub)) continue;
     if (!tour.travelTo(hub)) return INFEASIBLE;
   }
   if (!tour.coveredAll()) return INFEASIBLE;
 
-  const finishHub = options.finishHub;
   if (finishHub >= 0 && tour.currentHub !== finishHub && !tour.travelTo(finishHub)) {
     return INFEASIBLE;
   }
@@ -95,8 +97,10 @@ class TourInProgress {
   private time: number;
   /** Every hub stopped at or (if allowed) ridden through so far. */
   private readonly covered = new Set<number>();
-  /** How many hubs of `options.coverSet` are in `covered`. */
+  /** How many required hubs other than the finish hub are in `covered`. */
   private coveredTargets = 0;
+  /** How many hubs must be covered before heading to the finish: every required hub but it. */
+  private readonly targetCount: number;
   private startTime = -1;
   private legCount = 0;
   private stageCount = 0;
@@ -106,10 +110,13 @@ class TourInProgress {
   constructor(
     private readonly table: ProfileTable,
     startHub: number,
+    /** The hub the tour must end at (covered by arriving there last), or -1 for anywhere. */
+    private readonly finishHub: number,
     private readonly departAt: number,
     private readonly options: TourOptions,
     private readonly evaluateOptions: EvaluateOptions,
   ) {
+    this.targetCount = options.requiredSet.size - (finishHub >= 0 ? 1 : 0);
     this.currentHub = startHub;
     this.time = departAt;
     this.cover(startHub);
@@ -117,7 +124,7 @@ class TourInProgress {
   }
 
   coveredAll(): boolean {
-    return this.coveredTargets === this.options.coverSet.size;
+    return this.coveredTargets === this.targetCount;
   }
 
   hasCovered(hub: number): boolean {
@@ -127,7 +134,7 @@ class TourInProgress {
   private cover(hub: number): void {
     if (this.covered.has(hub)) return;
     this.covered.add(hub);
-    if (this.options.coverSet.has(hub)) this.coveredTargets++;
+    if (hub !== this.finishHub && this.options.requiredSet.has(hub)) this.coveredTargets++;
   }
 
   /** Take the earliest journey to `hub`. Returns false if it can't be reached that day. */

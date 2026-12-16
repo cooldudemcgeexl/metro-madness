@@ -196,7 +196,9 @@ caller passes a reusable `result` object, so the hot loops don't allocate.
 ### 4.2 Evaluating a tour
 
 A tour is described by an **order**: a permutation of the required hubs, starting with the start
-hub and, if one is fixed, ending with the finish hub. `evaluateTour` (`tour/evaluate.ts`) times it:
+hub and, if the finish is fixed, ending with the finish hub. The caller can give several start and
+finish **candidates**; each order still has one start (its first hub) and one finish (its last),
+and an order whose last hub isn't a finish candidate is infeasible. `evaluateTour` (`tour/evaluate.ts`) times it:
 
 ```
 covered = {start};  time = departAt
@@ -221,13 +223,15 @@ in favour of fewer vehicles.
 ### 4.3 The search at a glance
 
 `searchTours` runs three phases inside a wall-clock budget and keeps the **best tour per start
-hub**. The result is a ranked list, one per start, so a UI can offer alternatives.
+hub** (internally, per start and finish hub, so that with several finish candidates a tour to each
+finish gets polished before they compete). The result is a ranked list, one per start, so a UI can
+offer alternatives.
 
-| Phase                    | Budget             | What it does                                    |
-| ------------------------ | ------------------ | ----------------------------------------------- |
-| 1. Beam search           | up to 45%          | Builds good tours greedily from every start hub |
-| 2. Polish                | as needed          | Local search on each start's best               |
-| 3. Iterated local search | until the deadline | Kick a leading tour, polish, keep if better     |
+| Phase                    | Budget             | What it does                                                            |
+| ------------------------ | ------------------ | ----------------------------------------------------------------------- |
+| 1. Beam search           | up to 45%          | Builds good tours greedily from every start (to every finish candidate) |
+| 2. Polish                | as needed          | Local search on each start's best                                       |
+| 3. Iterated local search | until the deadline | Kick a leading tour, polish, keep if better                             |
 
 The clock and random source are injectable (`SearchOptions.clock` / `random`), so a search can be
 replayed exactly. That is how the library's equivalence tests compare runs move for move.
@@ -236,7 +240,9 @@ replayed exactly. That is how the library's equivalence tests compare runs move 
 
 `tour/beamSearch.ts`. Starting from a single partial tour at the start hub, each step extends
 every partial tour to every uncovered required hub, then keeps only the best `beamWidth` for the
-next step.
+next step. Each run aims at one finish hub (or none): it never heads there early, and once
+everything else is covered it goes there. With several finish candidates, each start gets one run
+per candidate. A tour doesn't finish where it started unless that hub is the only candidate.
 
 - **Ranking.** `time used − coverageReward × required hubs covered`. The reward (7 minutes per
   hub when ride-throughs count, 11 when they don't; tuned on Metro) lets a partial tour that has
@@ -245,8 +251,11 @@ next step.
 - **Merging equivalent states.** Two partial tours ending at the same hub with the same covered
   set have the same future, so only the earlier one survives (ties go to fewer legs). This keeps
   the beam diverse instead of filling it with reorderings of the same prefix.
-- **Width.** `clamp(9000 / (start hubs × start times), 40, 400)`, so phase 1 does about the same
-  work whatever the number of starts.
+- **Width.** `clamp(9000 / (beam runs × start times), 40, 400)`, where a beam run is a (start,
+  finish candidate) pair, so phase 1 does about the same work whatever the number of starts and
+  finishes.
+- **Fair time.** Start number _i_ of _n_ must finish its runs by _i/n_ of the phase's time (it may
+  use what earlier starts left over), so every start gets at least one run.
 - **Output.** A partial tour that has covered everything becomes an order: the hubs it visited,
   then the required hubs it covered on the way, then the finish hub. Up to 25 per start and start
   time are evaluated and the best is kept.
@@ -255,8 +264,10 @@ next step.
 
 `tour/localSearch.ts` improves an order until no small change helps (a _local optimum_):
 
-1. **Relocate:** move one hub to another position.
-2. **2-opt:** reverse a contiguous run of hubs (only tried when no relocation helps).
+1. **Finish swap:** with several finish candidates, swap the finish hub with another candidate
+   elsewhere in the order. This is how a tour changes where it ends.
+2. **Relocate:** move one hub to another position.
+3. **2-opt:** reverse a contiguous run of hubs (only tried when nothing else helps).
 
 It is first-improvement: it takes the first change that lowers the cost, then starts over. One
 pass costs O(n²) evaluations for n hubs.
@@ -271,7 +282,7 @@ Local search gets stuck in local optima. **Iterated local search** escapes by ap
 _kick_ that local search's own moves cannot undo in one step, then polishing again
 (`tour/perturbation.ts`).
 
-1. **Pick a leader.** Choose one of the top 10 start hubs' tours, strongly biased towards the
+1. **Pick a leader.** Choose one of the top 10 (start, finish) tours, strongly biased towards the
    best: index = ⌊u^2.2 × 10⌋ for uniform u.
 2. **Kick it**, with one of:
    - **Block move** (45%): lift out 1–4 consecutive hubs and reinsert them elsewhere.
@@ -279,9 +290,10 @@ _kick_ that local search's own moves cannot undo in one step, then polishing aga
    - **Double bridge** (25%): cut into A|B|C|D and reassemble as A|C|B|D. This is the classic TSP
      kick (Martin, Otto & Felten, 1991), which 2-opt and relocation can't undo in one step.
 3. **Polish** with local search for at most 1.5 s.
-4. **Keep it** if it beats that start hub's best.
+4. **Keep it** if it beats the best tour with the same start and finish.
 
-The start hub (position 0) and a fixed finish hub never move.
+The start hub (position 0) and a fixed finish hub never move during a kick; the polish that
+follows may still swap the finish for another candidate.
 
 ### 4.7 Tracking coverage
 

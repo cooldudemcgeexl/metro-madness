@@ -113,17 +113,17 @@ made of typed arrays and plain arrays, so it posts to a worker cheaply.
 
 ### Tour options (`createTourOptions`)
 
-| Option                   | Default    | Meaning                                                                     |
-| ------------------------ | ---------- | --------------------------------------------------------------------------- |
-| `requiredHubs`           | required   | Hub indices to visit                                                        |
-| `earliestStart`          | required   | Minutes after midnight                                                      |
-| `startHub` / `finishHub` | any        | Fix where the tour starts or ends                                           |
-| `transferBufferMinutes`  | 0          | Slack added at every hub before the next journey                            |
-| `passThroughCounts`      | true       | Riding through a hub counts as visiting it                                  |
-| `maxWalkMinutes`         | 0          | Allow hub-to-hub walking stages up to this long                             |
-| `objective`              | `"finish"` | `"finish"`: earliest finish. `"elapsed"`: shortest day, trying later starts |
-| `startWindowMinutes`     | 180        | How much later than `earliestStart` the `"elapsed"` objective may start     |
-| `coverageReward`         | 7 / 11     | Beam search tuning; see the algorithm doc                                   |
+| Option                     | Default    | Meaning                                                                     |
+| -------------------------- | ---------- | --------------------------------------------------------------------------- |
+| `requiredHubs`             | required   | Hub indices to visit                                                        |
+| `earliestStart`            | required   | Minutes after midnight                                                      |
+| `startHubs` / `finishHubs` | any        | Candidate hubs the tour may start / end at; the search picks the best       |
+| `transferBufferMinutes`    | 0          | Slack added at every hub before the next journey                            |
+| `passThroughCounts`        | true       | Riding through a hub counts as visiting it                                  |
+| `maxWalkMinutes`           | 0          | Allow hub-to-hub walking stages up to this long                             |
+| `objective`                | `"finish"` | `"finish"`: earliest finish. `"elapsed"`: shortest day, trying later starts |
+| `startWindowMinutes`       | 180        | How much later than `earliestStart` the `"elapsed"` objective may start     |
+| `coverageReward`           | 7 / 11     | Beam search tuning; see the algorithm doc                                   |
 
 ### Search options
 

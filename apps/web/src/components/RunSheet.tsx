@@ -11,7 +11,7 @@ import {
   towards,
   type OkPlan,
 } from "../lib/plan.ts";
-import type { Segment } from "@metro-madness/router";
+import { hasFixedFinish, type Segment } from "@metro-madness/router";
 import { useAppStore } from "../store/useAppStore.ts";
 import { CompareChip } from "./CompareChip.tsx";
 import { Panel } from "./Panel.tsx";
@@ -77,7 +77,7 @@ function Itinerary({ common: C, p, dayLabel }: { common: Common; p: OkPlan; dayL
   const moveTarget = useAppStore((s) => s.moveTarget);
   const s = p.x.stats;
   const stages = p.x.stages;
-  const movable = (i: number) => i >= 1 && i < p.order.length - (p.o.finishHub >= 0 ? 1 : 0);
+  const movable = (i: number) => i >= 1 && i < p.order.length - (hasFixedFinish(p.o) ? 1 : 0);
   const skipped = p.order.filter((h, i) => i > 0 && !stages.some((sg) => sg.toHub === h));
 
   return (
