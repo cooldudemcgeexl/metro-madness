@@ -39,12 +39,18 @@ export interface SearchProgress {
   /** Rough fraction of the work done, 0..1. */
   fraction: number;
   /** Best tour found so far, if any. */
-  best: { startTime: number; finishTime: number } | null;
+  best: { startTime: number; finishTime: number; cost: number } | null;
 }
 
 export interface SearchOptions {
   /** Wall-clock budget for the whole search, milliseconds. */
   budgetMs: number;
+  /**
+   * Search only from these of the candidate start hubs. Used to split one search across workers
+   * (see {@link splitStartHubs}); each start's result is the same kind of result it would get in
+   * a single search, and merging the parts' candidates by cost gives the overall ranking.
+   */
+  onlyStartHubs?: readonly number[];
   onProgress?: (progress: SearchProgress) => void;
   clock?: Clock;
   random?: RandomSource;
@@ -126,13 +132,19 @@ class TourSearch {
    */
   runBeamPhase(): void {
     const { table, options } = this;
-    const startHubs = candidateStartHubs(options);
+    const startHubs = candidateStartHubs(options, this.searchOptions.onlyStartHubs);
     const departureTimes = candidateDepartureTimes(options);
-    const finishesByStart = startHubs.map((startHub) => {
+    const finishesOf = (startHub: number) => {
       const finishes = finishHubsFor(options, startHub);
       return finishes.length > 0 ? finishes : [-1];
-    });
-    const runs = finishesByStart.reduce((sum, finishes) => sum + finishes.length, 0);
+    };
+    const finishesByStart = startHubs.map(finishesOf);
+    // The width is sized for the whole search, not this part of it, so a search split across
+    // workers builds the same beams as a single one and spends its extra time on later phases.
+    const runs = candidateStartHubs(options).reduce(
+      (sum, startHub) => sum + finishesOf(startHub).length,
+      0,
+    );
     const beamWidth = Math.max(
       MIN_BEAM_WIDTH,
       Math.min(MAX_BEAM_WIDTH, Math.round(BEAM_EVALUATION_BUDGET / (runs * departureTimes.length))),
@@ -248,7 +260,7 @@ class TourSearch {
     }
     onProgress({
       fraction,
-      best: best && { startTime: best.startTime, finishTime: best.finishTime },
+      best: best && { startTime: best.startTime, finishTime: best.finishTime, cost: best.cost },
     });
   }
 }
@@ -257,14 +269,36 @@ const runKey = (startHub: number, finishHub: number) => `${startHub}>${finishHub
 
 /**
  * The chosen start hubs, or else every required hub except one that is the only finish candidate
- * (a free start never makes a round trip, unless there is just one hub).
+ * (a free start never makes a round trip, unless there is just one hub). With `only`, just those
+ * of them.
  */
-function candidateStartHubs(options: TourOptions): number[] {
-  if (options.startHubs.length > 0) return [...options.startHubs];
-  const [onlyFinish] = options.finishHubs.length === 1 ? options.finishHubs : [-1];
-  return options.requiredHubs.filter(
-    (hub) => hub !== onlyFinish || options.requiredHubs.length === 1,
+export function candidateStartHubs(options: TourOptions, only?: readonly number[]): number[] {
+  let starts: number[];
+  if (options.startHubs.length > 0) starts = [...options.startHubs];
+  else {
+    const [onlyFinish] = options.finishHubs.length === 1 ? options.finishHubs : [-1];
+    starts = options.requiredHubs.filter(
+      (hub) => hub !== onlyFinish || options.requiredHubs.length === 1,
+    );
+  }
+  if (!only) return starts;
+  const wanted = new Set(only);
+  return starts.filter((hub) => wanted.has(hub));
+}
+
+/**
+ * Split the candidate start hubs into at most `parts` non-empty groups of near-equal size, for
+ * running one search as several in parallel (pass each group as `onlyStartHubs`). Starts are
+ * dealt out in turn so neighbouring hubs, which tend to cost the same to search, spread evenly.
+ */
+export function splitStartHubs(options: TourOptions, parts: number): number[][] {
+  const starts = candidateStartHubs(options);
+  const groups: number[][] = Array.from(
+    { length: Math.max(1, Math.min(parts, starts.length)) },
+    () => [],
   );
+  starts.forEach((hub, index) => groups[index % groups.length].push(hub));
+  return groups;
 }
 
 /** The earliest start, or for "elapsed" every 30 minutes across the start window. */

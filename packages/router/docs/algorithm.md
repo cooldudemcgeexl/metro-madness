@@ -233,6 +233,13 @@ offer alternatives.
 | 2. Polish                | as needed          | Local search on each start's best                                       |
 | 3. Iterated local search | until the deadline | Kick a leading tour, polish, keep if better                             |
 
+**Running in parallel.** `splitStartHubs(options, n)` deals the candidate starts into _n_ groups,
+and `searchTours(…, { onlyStartHubs: group })` searches just one group, so _n_ workers can each run
+a full-budget search on their share and the results (one per start) merge by cost. Beam width is
+still sized for the whole search, so each worker builds the same beams a single search would and
+spends the extra time on phases 2 and 3. On Metro with 6 workers this found better tours at 2–4 s
+than a single search did at 30 s, for the two harder rule sets.
+
 The clock and random source are injectable (`SearchOptions.clock` / `random`), so a search can be
 replayed exactly. That is how the library's equivalence tests compare runs move for move.
 
@@ -297,9 +304,12 @@ follows may still swap the finish for another candidate.
 
 ### 4.7 Tracking coverage
 
-The set of covered hubs is a real `Set<number>`.
-
-- **In evaluation:** a running count of covered target hubs makes "covered everything?" O(1).
+- **In evaluation:** tour evaluation is the search's innermost loop (about three quarters of its
+  time), so it doesn't build a `Set` per tour. All evaluations share one `Uint32Array` indexed by
+  hub, and each evaluation takes a fresh **stamp**: a hub is covered when its entry equals the
+  current stamp. Starting a tour is O(1) with nothing to clear, and checking or marking a hub is
+  one array access. This made evaluation 1.9–2.6× faster than a `Set` on Metro's data. A running
+  count of covered target hubs makes "covered everything?" O(1).
 - **In beam search:** merging equivalent states (§4.4) needs to compare sets cheaply across
   millions of candidate extensions. `HubCoverage` (`common/hubCoverage.ts`) keeps an
   order-independent **fingerprint**: the sum of a fixed pseudo-random 40-bit weight per hub, a
@@ -309,10 +319,9 @@ The set of covered hubs is a real `Set<number>`.
 - **Lazy copies:** a candidate extension records only the hubs it newly covered. Its full Set is
   built only if it survives into the next layer.
 
-**Trade-off.** An earlier version stored coverage as 32-bit masks. On Metro's data, Sets make tour
-evaluation about 3× slower and beam search about 2.3× slower, but remove the 32-hub limit and are
-far easier to read. In side-by-side runs at the shortest budget (4 s), the best tours found were
-the same, give or take the search's normal run-to-run variation.
+**Trade-off.** An earlier version stored coverage as 32-bit masks, which are fast but limit a
+system to 32 hubs. The stamp array has no limit; beam search still uses Sets, which are slower but
+easier to read and a much smaller share of the time.
 
 ### 4.8 Itineraries
 

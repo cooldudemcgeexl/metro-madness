@@ -44,7 +44,9 @@ export { beamSearch } from "./tour/beamSearch.ts";
 export { localSearch, type LocalSearchResult } from "./tour/localSearch.ts";
 export { bestDepartureTime, type TimedOrder } from "./tour/startTime.ts";
 export {
+  candidateStartHubs,
   searchTours,
+  splitStartHubs,
   type SearchOptions,
   type SearchProgress,
   type TourCandidate,

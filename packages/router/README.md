@@ -109,7 +109,9 @@ if (tour.feasible) {
 ```
 
 `searchTours` blocks for `budgetMs`, so in a browser run it in a Web Worker. A `ProfileTable` is
-made of typed arrays and plain arrays, so it posts to a worker cheaply.
+made of typed arrays and plain arrays, so it posts to a worker cheaply. To use several cores, split
+the starts with `splitStartHubs(options, workers)`, run one search per group with
+`onlyStartHubs`, and merge the candidates by `cost`.
 
 ### Tour options (`createTourOptions`)
 
@@ -127,11 +129,12 @@ made of typed arrays and plain arrays, so it posts to a worker cheaply.
 
 ### Search options
 
-| Option            | Meaning                                                              |
-| ----------------- | -------------------------------------------------------------------- |
-| `budgetMs`        | Wall-clock budget                                                    |
-| `onProgress`      | `({ fraction, best }) => void`, called during the search             |
-| `clock`, `random` | Inject `Date.now` / `Math.random` replacements for reproducible runs |
+| Option            | Meaning                                                                   |
+| ----------------- | ------------------------------------------------------------------------- |
+| `budgetMs`        | Wall-clock budget                                                         |
+| `onProgress`      | `({ fraction, best }) => void`, called during the search                  |
+| `onlyStartHubs`   | Search only from these starts (one part of a search split across workers) |
+| `clock`, `random` | Inject `Date.now` / `Math.random` replacements for reproducible runs      |
 
 ## Lower-level API
 
