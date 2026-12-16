@@ -9,6 +9,8 @@ export interface SearchRequest {
   dayKey: string;
   options: TourOptions;
   budgetMs: number;
+  /** The start hubs this worker searches from (its share of a search split across workers). */
+  onlyStartHubs: number[];
   /** Sent only the first time a day is searched by this worker. */
   profiles?: ProfileTable;
 }

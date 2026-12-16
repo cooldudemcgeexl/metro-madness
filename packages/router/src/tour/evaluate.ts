@@ -91,13 +91,34 @@ export function evaluateTour(
   return tour.result();
 }
 
+// Which hubs the tour being timed has covered. Evaluation is the search's innermost loop and a
+// Set per tour was a quarter of its time, so instead every evaluation shares one array and gets a
+// fresh stamp: hub h is covered iff coveredStamps[h] equals the current stamp. Starting a tour is
+// then O(1), with no clearing. Evaluations never overlap (they are synchronous and not nested).
+let coveredStamps = new Uint32Array(0);
+let lastStamp = 0;
+const MAX_STAMP = 0xffffffff;
+
+/** A stamp no hub carries yet, growing the array to `hubCount` if needed. */
+function nextCoverageStamp(hubCount: number): number {
+  if (coveredStamps.length < hubCount) {
+    coveredStamps = new Uint32Array(hubCount);
+    lastStamp = 0;
+  }
+  if (lastStamp === MAX_STAMP) {
+    coveredStamps.fill(0);
+    lastStamp = 0;
+  }
+  return ++lastStamp;
+}
+
 /** The mutable state of a tour while it is being timed. */
 class TourInProgress {
   currentHub: number;
   private time: number;
-  /** Every hub stopped at or (if allowed) ridden through so far. */
-  private readonly covered = new Set<number>();
-  /** How many required hubs other than the finish hub are in `covered`. */
+  /** This tour's mark in {@link coveredStamps}: a hub is covered when its stamp equals it. */
+  private readonly stamp: number;
+  /** How many required hubs other than the finish hub are covered. */
   private coveredTargets = 0;
   /** How many hubs must be covered before heading to the finish: every required hub but it. */
   private readonly targetCount: number;
@@ -117,6 +138,7 @@ class TourInProgress {
     private readonly evaluateOptions: EvaluateOptions,
   ) {
     this.targetCount = options.requiredSet.size - (finishHub >= 0 ? 1 : 0);
+    this.stamp = nextCoverageStamp(table.hubCount);
     this.currentHub = startHub;
     this.time = departAt;
     this.cover(startHub);
@@ -128,12 +150,12 @@ class TourInProgress {
   }
 
   hasCovered(hub: number): boolean {
-    return this.covered.has(hub);
+    return coveredStamps[hub] === this.stamp;
   }
 
   private cover(hub: number): void {
-    if (this.covered.has(hub)) return;
-    this.covered.add(hub);
+    if (coveredStamps[hub] === this.stamp) return;
+    coveredStamps[hub] = this.stamp;
     if (hub !== this.finishHub && this.options.requiredSet.has(hub)) this.coveredTargets++;
   }
 
