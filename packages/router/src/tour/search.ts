@@ -1,19 +1,29 @@
 // The tour search: find the best tour order from every candidate start hub within a time budget.
 //
-//   Phase 1 (≤45% of the budget)  Beam search from each start hub (and, for the "elapsed"
-//                                 objective, each start time on a 30-minute grid).
+//   Phase 1 (≤45% of the budget)  Beam search from each candidate start hub to each candidate
+//                                 finish hub (and, for the "elapsed" objective, each start time
+//                                 on a 30-minute grid).
 //   Phase 2                       Local search on each start hub's best tour.
 //   Phase 3 (until the deadline)  Iterated local search: kick one of the leading tours, polish it,
 //                                 keep it if it beats that start hub's best.
 //
-// The result is the best tour per start hub, ranked by cost. docs/algorithm.md explains each phase.
+// The search keeps the best tour per (start hub, finish hub) pair, so with several finish
+// candidates a good tour to one finish isn't dropped for a slightly better one to another before
+// it has been polished. The result is the best tour per start hub, ranked by cost.
+// docs/algorithm.md explains each phase.
 
 import type { ProfileTable } from "../dataset/profileTable.ts";
 import { beamSearch } from "./beamSearch.ts";
 import { systemClock, systemRandom, type Clock, type RandomSource } from "./environment.ts";
 import { evaluateTour, type FeasibleTour, type TourEvaluation } from "./evaluate.ts";
 import { localSearch } from "./localSearch.ts";
-import { movableRange, type TourOptions } from "./options.ts";
+import {
+  finishHubOf,
+  finishHubsFor,
+  hasFixedFinish,
+  movableRange,
+  type TourOptions,
+} from "./options.ts";
 import { perturb } from "./perturbation.ts";
 import { bestDepartureTime } from "./startTime.ts";
 
@@ -67,16 +77,25 @@ export function searchTours(
   search.runBeamPhase();
   search.runPolishPhase();
   search.runKickPhase();
-  return search.ranked().map(([startHub, best]) => ({
-    startHub,
-    order: best.order,
-    departAt: best.departAt,
-    cost: best.evaluation.cost,
-  }));
+  const seenStarts = new Set<number>();
+  const candidates: TourCandidate[] = [];
+  for (const best of search.ranked()) {
+    if (seenStarts.has(best.startHub)) continue;
+    seenStarts.add(best.startHub);
+    candidates.push({
+      startHub: best.startHub,
+      order: best.order,
+      departAt: best.departAt,
+      cost: best.evaluation.cost,
+    });
+  }
+  return candidates;
 }
 
-/** The best tour found so far for one start hub. */
-interface BestForStart {
+/** The best tour found so far for one start hub and finish hub (-1 when the finish is free). */
+interface BestForRun {
+  startHub: number;
+  finishHub: number;
   order: number[];
   departAt: number;
   evaluation: FeasibleTour;
@@ -87,7 +106,8 @@ class TourSearch {
   private readonly random: RandomSource;
   private readonly startedAt: number;
   private readonly deadline: number;
-  private readonly bestByStart = new Map<number, BestForStart>();
+  /** Keyed by {@link runKey}. */
+  private readonly bestByRun = new Map<string, BestForRun>();
 
   constructor(
     private readonly table: ProfileTable,
@@ -100,41 +120,47 @@ class TourSearch {
     this.deadline = this.startedAt + searchOptions.budgetMs;
   }
 
-  /** Phase 1: beam search from every start hub (and start time), keeping each start's best. */
+  /**
+   * Phase 1: beam search from every start hub to every finish hub it may end at (and every start
+   * time), keeping each start's best.
+   */
   runBeamPhase(): void {
     const { table, options } = this;
     const startHubs = candidateStartHubs(options);
     const departureTimes = candidateDepartureTimes(options);
+    const finishesByStart = startHubs.map((startHub) => {
+      const finishes = finishHubsFor(options, startHub);
+      return finishes.length > 0 ? finishes : [-1];
+    });
+    const runs = finishesByStart.reduce((sum, finishes) => sum + finishes.length, 0);
     const beamWidth = Math.max(
       MIN_BEAM_WIDTH,
-      Math.min(
-        MAX_BEAM_WIDTH,
-        Math.round(BEAM_EVALUATION_BUDGET / (startHubs.length * departureTimes.length)),
-      ),
+      Math.min(MAX_BEAM_WIDTH, Math.round(BEAM_EVALUATION_BUDGET / (runs * departureTimes.length))),
     );
-    const phaseDeadline = this.startedAt + this.searchOptions.budgetMs * BEAM_PHASE_SHARE;
+    const phaseMs = this.searchOptions.budgetMs * BEAM_PHASE_SHARE;
 
-    let startsDone = 0;
-    for (const startHub of startHubs) {
-      for (const departAt of departureTimes) {
-        for (const order of beamSearch(table, options, startHub, departAt, beamWidth).slice(
-          0,
-          BEAM_TOURS_KEPT,
-        )) {
+    for (const [startIndex, startHub] of startHubs.entries()) {
+      // Each start gets at least one run, and may use time earlier starts left over, so a slow
+      // start (say, with many finish candidates) can't crowd out the starts after it.
+      const startDeadline = this.startedAt + (phaseMs * (startIndex + 1)) / startHubs.length;
+      const runsFromStart = departureTimes.flatMap((departAt) =>
+        finishesByStart[startIndex].map((finishHub) => ({ departAt, finishHub })),
+      );
+      for (const { departAt, finishHub } of runsFromStart) {
+        const orders = beamSearch(table, options, startHub, finishHub, departAt, beamWidth);
+        for (const order of orders.slice(0, BEAM_TOURS_KEPT)) {
           this.consider(startHub, order, departAt, evaluateTour(table, order, options, departAt));
         }
-        if (this.clock() > phaseDeadline) break;
+        if (this.clock() > startDeadline) break;
       }
-      startsDone++;
-      this.reportProgress((BEAM_PROGRESS_SHARE * startsDone) / startHubs.length);
-      if (this.clock() > phaseDeadline) break;
+      this.reportProgress((BEAM_PROGRESS_SHARE * (startIndex + 1)) / startHubs.length);
     }
   }
 
-  /** Phase 2: local search on every start hub's best tour, then re-time it. */
+  /** Phase 2: local search on every start (and finish) hub's best tour, then re-time it. */
   runPolishPhase(): void {
     const { table, options } = this;
-    for (const [startHub, best] of this.ranked()) {
+    for (const best of this.ranked()) {
       if (this.clock() > this.deadline) break;
       const polished = localSearch(
         table,
@@ -145,7 +171,7 @@ class TourSearch {
         this.clock,
       );
       const timed = bestDepartureTime(table, options, polished.order);
-      this.consider(startHub, polished.order, timed.departAt, timed.evaluation);
+      this.consider(best.startHub, polished.order, timed.departAt, timed.evaluation);
     }
     this.reportProgress(POLISH_PROGRESS_SHARE);
   }
@@ -158,10 +184,10 @@ class TourSearch {
     while (this.clock() < this.deadline) {
       const leaders = this.ranked();
       if (leaders.length === 0) break;
-      const [startHub, leader] = this.pickLeader(leaders);
+      const leader = this.pickLeader(leaders);
 
       const range = movableRange(options, leader.order.length);
-      const fixedTail = options.finishHub >= 0 ? 1 : 0;
+      const fixedTail = hasFixedFinish(options) ? 1 : 0;
       const kicked = perturb(leader.order, range, fixedTail, this.random);
 
       const departAt = elapsedObjective ? leader.departAt : options.earliestStart;
@@ -170,7 +196,7 @@ class TourSearch {
       const timed = elapsedObjective
         ? bestDepartureTime(table, options, polished.order)
         : { departAt, evaluation: polished.evaluation };
-      this.consider(startHub, polished.order, timed.departAt, timed.evaluation);
+      this.consider(leader.startHub, polished.order, timed.departAt, timed.evaluation);
 
       round++;
       if (round % PROGRESS_EVERY_ROUNDS === 0) {
@@ -180,14 +206,17 @@ class TourSearch {
     }
   }
 
-  /** Start hubs with their best tours, best first. */
-  ranked(): [number, BestForStart][] {
-    return [...this.bestByStart.entries()].sort(
-      ([, first], [, second]) => first.evaluation.cost - second.evaluation.cost,
+  /** The best tour of every (start, finish) pair, best first. */
+  ranked(): BestForRun[] {
+    return [...this.bestByRun.values()].sort(
+      (first, second) => first.evaluation.cost - second.evaluation.cost,
     );
   }
 
-  /** Keep `order` if it is feasible and beats the best tour so far from `startHub`. */
+  /**
+   * Keep `order` if it is feasible and beats the best tour so far from `startHub` to the same
+   * finish hub.
+   */
   private consider(
     startHub: number,
     order: number[],
@@ -195,14 +224,16 @@ class TourSearch {
     evaluation: TourEvaluation,
   ): void {
     if (!evaluation.feasible) return;
-    const incumbent = this.bestByStart.get(startHub);
+    const finishHub = finishHubOf(this.options, order);
+    const key = runKey(startHub, finishHub);
+    const incumbent = this.bestByRun.get(key);
     if (!incumbent || evaluation.cost < incumbent.evaluation.cost) {
-      this.bestByStart.set(startHub, { order, departAt, evaluation });
+      this.bestByRun.set(key, { startHub, finishHub, order, departAt, evaluation });
     }
   }
 
   /** One of the top tours, chosen at random with a strong bias towards the best. */
-  private pickLeader(leaders: [number, BestForStart][]): [number, BestForStart] {
+  private pickLeader(leaders: BestForRun[]): BestForRun {
     const pool = Math.min(leaders.length, LEADERS_CONSIDERED);
     const index = Math.floor(Math.pow(this.random(), LEADER_BIAS_EXPONENT) * pool);
     return leaders[Math.min(leaders.length - 1, index)];
@@ -212,7 +243,7 @@ class TourSearch {
     const onProgress = this.searchOptions.onProgress;
     if (!onProgress) return;
     let best: FeasibleTour | null = null;
-    for (const candidate of this.bestByStart.values()) {
+    for (const candidate of this.bestByRun.values()) {
       if (!best || candidate.evaluation.cost < best.cost) best = candidate.evaluation;
     }
     onProgress({
@@ -222,11 +253,17 @@ class TourSearch {
   }
 }
 
-/** The fixed start hub, or every required hub except the finish (unless it is the only one). */
+const runKey = (startHub: number, finishHub: number) => `${startHub}>${finishHub}`;
+
+/**
+ * The chosen start hubs, or else every required hub except one that is the only finish candidate
+ * (a free start never makes a round trip, unless there is just one hub).
+ */
 function candidateStartHubs(options: TourOptions): number[] {
-  if (options.startHub >= 0) return [options.startHub];
+  if (options.startHubs.length > 0) return [...options.startHubs];
+  const [onlyFinish] = options.finishHubs.length === 1 ? options.finishHubs : [-1];
   return options.requiredHubs.filter(
-    (hub) => hub !== options.finishHub || options.requiredHubs.length === 1,
+    (hub) => hub !== onlyFinish || options.requiredHubs.length === 1,
   );
 }
 

@@ -24,10 +24,10 @@ export interface Settings {
   /** HH:MM */
   start: string;
   dwell: number;
-  /** Hub id to start from, or null to let the planner choose. */
-  startHub: string | null;
-  /** Hub id to finish at, or null to let the planner choose. */
-  endHub: string | null;
+  /** Ids of the hubs the run may start from; empty lets the planner choose any. */
+  startHubs: string[];
+  /** Ids of the hubs the run may finish at; empty lets the planner choose any. */
+  endHubs: string[];
   objective: TourObjective;
   pass: boolean;
   walk: number;
@@ -40,8 +40,8 @@ export const DEFAULT_SETTINGS: Settings = {
   day: "wk",
   start: "05:00",
   dwell: 2,
-  startHub: null,
-  endHub: null,
+  startHubs: [],
+  endHubs: [],
   objective: "finish",
   pass: true,
   walk: 0,
@@ -84,15 +84,21 @@ export function sanitizeSettings(raw: unknown): Settings {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const out = { ...DEFAULT_SETTINGS };
   for (const k of Object.keys(DEFAULT_SETTINGS) as (keyof Settings)[]) {
-    if (k === "centers" || k === "startHub" || k === "endHub") continue;
+    if (k === "centers" || k === "startHubs" || k === "endHubs") continue;
     if (typeof r[k] === typeof DEFAULT_SETTINGS[k]) (out as Record<string, unknown>)[k] = r[k];
   }
   if (Array.isArray(r.centers) && r.centers.every((c) => typeof c === "string"))
     out.centers = r.centers;
   // Hubs are stored by id; older numeric indices are dropped since they may point elsewhere now.
-  if (typeof r.startHub === "string") out.startHub = r.startHub;
-  if (typeof r.endHub === "string") out.endHub = r.endHub;
+  out.startHubs = hubIds(r.startHubs, r.startHub);
+  out.endHubs = hubIds(r.endHubs, r.endHub);
   return out;
+}
+
+/** Stored hub ids, or the single hub id older versions stored (as startHub/endHub). */
+function hubIds(list: unknown, single: unknown): string[] {
+  if (Array.isArray(list)) return list.filter((id): id is string => typeof id === "string");
+  return typeof single === "string" ? [single] : [];
 }
 
 /** Indices of the centers the user picked. */
@@ -110,12 +116,14 @@ export function reqHubs(common: Common, st: Settings, day: DayData | undefined):
 
 export function tourOptions(common: Common, st: Settings, day: DayData | undefined): TourOptions {
   const requiredHubs = reqHubs(common, st, day);
-  const hubIndex = (id: string | null) =>
-    id == null ? -1 : common.hubs.findIndex((hub) => hub.id === id);
+  const hubIndices = (ids: string[]) => {
+    const wanted = new Set(ids);
+    return common.hubs.flatMap((hub, index) => (wanted.has(hub.id) ? [index] : []));
+  };
   return createTourOptions({
     requiredHubs,
-    startHub: hubIndex(st.startHub),
-    finishHub: hubIndex(st.endHub),
+    startHubs: hubIndices(st.startHubs),
+    finishHubs: hubIndices(st.endHubs),
     transferBufferMinutes: st.dwell,
     passThroughCounts: st.pass,
     maxWalkMinutes: st.walk,
@@ -126,7 +134,7 @@ export function tourOptions(common: Common, st: Settings, day: DayData | undefin
 
 /** Identifies a plan's order, start time and rules, to avoid keeping duplicates. */
 export const planKey = (order: number[], t0: number, st: Settings, o: TourOptions) =>
-  JSON.stringify([order, t0, st.day, st.dwell, st.pass, st.walk, o.finishHub, o.requiredHubs]);
+  JSON.stringify([order, t0, st.day, st.dwell, st.pass, st.walk, o.finishHubs, o.requiredHubs]);
 
 export function buildPlan(
   ctx: DayCtx,

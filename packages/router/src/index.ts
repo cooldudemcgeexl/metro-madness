@@ -25,6 +25,8 @@ export type * from "./dataset/types.ts";
 
 export {
   createTourOptions,
+  finishHubOf,
+  hasFixedFinish,
   movableRange,
   type TourObjective,
   type TourOptions,

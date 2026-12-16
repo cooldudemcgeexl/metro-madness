@@ -3,6 +3,7 @@ import type { TourObjective as Objective } from "@metro-madness/router";
 import { reqHubs, selectedHubs } from "../lib/plan.ts";
 import { useAppStore } from "../store/useAppStore.ts";
 import { CenterPicker } from "./CenterPicker.tsx";
+import { HubMultiSelect } from "./HubMultiSelect.tsx";
 import { Panel } from "./Panel.tsx";
 import { Button, Check, Field, Input, Seg, SegButton, Select, note } from "./ui.tsx";
 
@@ -39,7 +40,7 @@ export function SettingsPanel() {
   const runSearch = useAppStore((s) => s.runSearch);
   const stopSearch = useAppStore((s) => s.stopSearch);
 
-  // Start/finish can only be one of the selected centers.
+  // Start/finish candidates can only be among the selected centers.
   const hubOptions = useMemo(() => {
     if (!common) return [];
     const sel = selectedHubs(common, st.centers);
@@ -48,28 +49,12 @@ export function SettingsPanel() {
       .filter(({ i }) => sel.has(i))
       .sort((a, b) => a.h.name.localeCompare(b.h.name));
   }, [common, st.centers]);
-  const hubValue = (id: string | null) => (hubOptions.some((o) => o.h.id === id) ? id! : "");
   const tooFew = !!common && reqHubs(common, st, day).length < 2;
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
     void runSearch(false);
   };
-
-  const hubSelect = (id: string, value: string | null, key: "startHub" | "endHub") => (
-    <Select
-      id={id}
-      value={hubValue(value)}
-      onChange={(e) => setSettings({ [key]: e.target.value || null })}
-    >
-      <option value="">Anywhere (planner chooses)</option>
-      {hubOptions.map(({ i, h }) => (
-        <option key={i} value={h.id}>
-          {h.name} ({h.state})
-        </option>
-      ))}
-    </Select>
-  );
 
   return (
     <Panel title="Challenge settings" padded={false}>
@@ -109,11 +94,21 @@ export function SettingsPanel() {
           </Field>
         </div>
 
-        <Field label="Start at" htmlFor="startHub">
-          {hubSelect("startHub", st.startHub, "startHub")}
+        <Field label="Start at">
+          <HubMultiSelect
+            label="Start at"
+            options={hubOptions}
+            value={st.startHubs}
+            onChange={(startHubs) => setSettings({ startHubs })}
+          />
         </Field>
-        <Field label="Finish at" htmlFor="endHub">
-          {hubSelect("endHub", st.endHub, "endHub")}
+        <Field label="Finish at">
+          <HubMultiSelect
+            label="Finish at"
+            options={hubOptions}
+            value={st.endHubs}
+            onChange={(endHubs) => setSettings({ endHubs })}
+          />
         </Field>
 
         <Field label="Optimize for">
