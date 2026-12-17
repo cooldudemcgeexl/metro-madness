@@ -66,7 +66,7 @@ export function RunSheet() {
   else body = <Itinerary common={common} p={plan} dayLabel={dayLabel} />;
 
   return (
-    <Panel title="Run sheet" aside={aside}>
+    <Panel title="Run sheet" resizeId="runsheet" aside={aside}>
       {fallback && <pre className={cx(mono, note, "mb-3 whitespace-pre-wrap")}>{fallback}</pre>}
       {body}
     </Panel>

@@ -7,7 +7,11 @@ export function MethodPanel() {
   if (!C) return null;
   const pr = C.params;
   return (
-    <Panel title="How the numbers are made" bodyClassName="max-w-[75ch] text-[13px] text-ink-2">
+    <Panel
+      title="How the numbers are made"
+      resizeId="method"
+      bodyClassName="max-w-[75ch] text-[13px] text-ink-2"
+    >
       <ul className="list-disc pl-10 [&>li]:my-1">
         <li>
           Schedules come from Metro's public GTFS feed, valid {mmdd(C.feed.start)}–

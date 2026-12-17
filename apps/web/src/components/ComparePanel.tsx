@@ -96,6 +96,7 @@ export function ComparePanel() {
   return (
     <Panel
       title="Side by side"
+      resizeId="compare"
       aside={<span className={note}>● marks the best value in each row</span>}
       bodyClassName="overflow-x-auto"
     >

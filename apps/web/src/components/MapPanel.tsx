@@ -6,13 +6,26 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import type { Common } from "../data/types.ts";
 import { useElementSize } from "../hooks/useElementSize.ts";
 import { useShownPlans } from "../hooks/useShownPlans.ts";
 import { fmt, fmtS } from "../lib/format.ts";
-import { fitView, pathD, px, segPoints, type ViewBox } from "../lib/geo.ts";
+import {
+  arrowMarks,
+  endHeading,
+  type ArrowMark,
+  fitView,
+  joinLegs,
+  pathD,
+  px,
+  segPoints,
+  turnarounds,
+  type ViewBox,
+  type XY,
+} from "../lib/geo.ts";
 import type { Visit } from "@metro-madness/router";
 import { hubTitle, planName, reqHubs, shortName, type OkPlan } from "../lib/plan.ts";
 import { slotColor, useAppStore, usePlanColor } from "../store/useAppStore.ts";
@@ -27,13 +40,48 @@ const zoomButton = cx(
 
 const MIN_W = 8;
 
+// Direction arrows, in screen pixels: gap between arrows, and how far right of the line they sit.
+const ARROW_SPACING = 90;
+const ARROW_OFFSET = 8.5;
+const ARROWS_KEY = "tcr-map-arrows";
+// Turnarounds: how far either side of a bend to judge the heading. A turn within HUB_NEAR of a
+// center is drawn TURN_CLEAR past the center, which puts the whole U (12px deep) beyond the
+// numbered marker (about 9.5px in radius).
+const TURN_SPAN = 14;
+const HUB_NEAR = 12;
+const TURN_CLEAR = 23;
+// For keeping a U-turn off neighboring centers: the U fits in a circle this big, centered this
+// far back from its tip, and a marker in one this big. Tried angles are off the way in, in degrees.
+const TURN_R = 6.5;
+const TURN_MID = 6;
+const MARKER_R = 10;
+const TURN_TRIES = [0, 35, -35, 70, -70, 105, -105, 140, -140];
+
+function readArrowsPref(): boolean {
+  try {
+    return localStorage.getItem(ARROWS_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function MapPanel() {
   const common = useAppStore((s) => s.common);
   const boxRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
-  const { width: boxW } = useElementSize(boxRef);
+  const { width: boxW, height: boxH } = useElementSize(boxRef);
   const [vb, setVb] = useState<ViewBox | null>(null);
   const homeRef = useRef<ViewBox | null>(null);
+  const [arrows, setArrows] = useState(readArrowsPref);
+  const toggleArrows = () =>
+    setArrows((on) => {
+      try {
+        localStorage.setItem(ARROWS_KEY, on ? "0" : "1");
+      } catch {
+        // Storage blocked: the choice lasts until the page reloads.
+      }
+      return !on;
+    });
 
   const fit = useCallback(() => {
     const box = boxRef.current?.getBoundingClientRect();
@@ -48,6 +96,22 @@ export function MapPanel() {
   useEffect(() => {
     if (hasSize) fit();
   }, [fit, hasSize]);
+
+  // When the box changes size (window, column or panel resize), keep the view's center and scale
+  // and show more or less of the map, rather than letterboxing the old view.
+  const lastBox = useRef<{ w: number; h: number } | null>(null);
+  useEffect(() => {
+    const prev = lastBox.current;
+    lastBox.current = boxW && boxH ? { w: boxW, h: boxH } : null;
+    if (!prev || !boxW || !boxH || (prev.w === boxW && prev.h === boxH)) return;
+    setVb((v) => {
+      if (!v) return v;
+      const k = Math.max(v.w / prev.w, v.h / prev.h); // world units per pixel, as drawn
+      const w = boxW * k;
+      const h = boxH * k;
+      return { x: v.x + (v.w - w) / 2, y: v.y + (v.h - h) / 2, w, h };
+    });
+  }, [boxW, boxH]);
 
   const zoomAt = useCallback((f: number, clientX: number, clientY: number) => {
     const svg = svgRef.current;
@@ -133,11 +197,31 @@ export function MapPanel() {
   return (
     <Panel
       title="Map"
-      aside={<span className={note}>Drag to pan. Pinch, ctrl-scroll or the buttons to zoom.</span>}
+      resizeId="map"
+      aside={
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className={note}>Drag to pan. Pinch, ctrl-scroll or the buttons to zoom.</span>
+          <button
+            type="button"
+            aria-pressed={arrows}
+            title="Show small arrows beside each route, pointing the way it travels"
+            className={cx(
+              "inline-flex items-center gap-[5px] rounded-full border border-line bg-surface px-2 pt-[3px] pb-px text-[11px] font-bold tracking-[.04em] text-ink-2 uppercase aria-pressed:border-accent aria-pressed:text-ink",
+              focusRing,
+            )}
+            onClick={toggleArrows}
+          >
+            <svg viewBox="-5 -5 10 10" className="size-2.5" aria-hidden="true">
+              <path d="M-3,-4 L3,0 L-3,4" fill="none" stroke="currentColor" strokeWidth={2} />
+            </svg>
+            Direction
+          </button>
+        </div>
+      }
       padded={false}
     >
       <div
-        className="relative h-[520px] touch-none overflow-hidden rounded-b-[10px] bg-surface max-[700px]:h-[380px]"
+        className="relative h-[520px] touch-none overflow-hidden rounded-b-[10px] bg-surface group-data-[sized]/panel:h-full! max-[700px]:h-[380px]"
         ref={boxRef}
       >
         {/* Pointer handlers add drag/pinch on top of the zoom buttons, which cover keyboard users. */}
@@ -157,7 +241,7 @@ export function MapPanel() {
           onPointerCancel={onPointerUp}
           onDoubleClick={(e) => zoomAt(0.5, e.clientX, e.clientY)}
         >
-          {common && vb && <MapLayers common={common} k={k} />}
+          {common && vb && <MapLayers common={common} k={k} arrows={arrows} />}
         </svg>
         <div className="absolute top-2.5 right-2.5 flex flex-col gap-1.5">
           <button
@@ -185,14 +269,22 @@ export function MapPanel() {
             Fit
           </button>
         </div>
-        {common && <MapLegend common={common} />}
+        {common && <MapLegend common={common} arrows={arrows} />}
       </div>
     </Panel>
   );
 }
 
 // Memoized so panning (which only changes the view box) doesn't re-render the layers.
-const MapLayers = memo(function MapLayers({ common, k }: { common: Common; k: number }) {
+const MapLayers = memo(function MapLayers({
+  common,
+  k,
+  arrows,
+}: {
+  common: Common;
+  k: number;
+  arrows: boolean;
+}) {
   const shown = useShownPlans();
   const focus = useAppStore((s) => s.focus);
   const colorOf = usePlanColor();
@@ -256,35 +348,140 @@ const MapLayers = memo(function MapLayers({ common, k }: { common: Common; k: nu
             plan={p}
             color={colorOf(p.id)}
             focused={p.id === focus}
+            arrowScale={arrows ? k : 0}
           />
         ))}
       </g>
       <HubMarkers common={common} k={k} drawn={drawn} colorOf={colorOf} />
+      {/* Turnarounds, start and finish go over the centers' markers, so nothing hides them. */}
+      {arrows && (
+        <g pointerEvents="none">
+          {drawn.map((p) => (
+            <PlanMarkers
+              key={p.id}
+              common={common}
+              plan={p}
+              color={colorOf(p.id)}
+              focused={p.id === focus}
+              k={k}
+            />
+          ))}
+        </g>
+      )}
     </>
   );
 });
+
+/** A plan's legs as map points (waits dropped), and the whole run joined into one line. */
+function usePlanLegs(common: Common, plan: OkPlan) {
+  return useMemo(() => {
+    const legs = plan.x.segments
+      .filter((segment) => segment.kind !== "wait")
+      .map((segment) => {
+        const pts = segPoints(common, segment);
+        return { pts, d: pathD(pts), walk: segment.kind === "walk" };
+      });
+    return { legs, route: joinLegs(legs.map((leg) => leg.pts)) };
+  }, [common, plan]);
+}
+
+/** Where a run starts, finishes and doubles back. */
+function PlanMarkers({
+  common,
+  plan,
+  color,
+  focused,
+  k,
+}: {
+  common: Common;
+  plan: OkPlan;
+  color: string;
+  focused: boolean;
+  k: number;
+}) {
+  const { route } = usePlanLegs(common, plan);
+  const hubXY = useMemo(() => common.hubs.map((h) => px(h.lat, h.lon)), [common]);
+  const turns = useMemo(() => {
+    const out: ArrowMark[] = [];
+    let lastHub = -1;
+    for (const t of turnarounds(route, TURN_SPAN * k)) {
+      let near = -1;
+      let best = HUB_NEAR * k;
+      hubXY.forEach((h, i) => {
+        const d = Math.hypot(h[0] - t.x, h[1] - t.y);
+        if (d < best) [near, best] = [i, d];
+      });
+      // Bays a few pixels apart can read as two turns at one center: show one U there.
+      if (near >= 0 && near === lastHub) continue;
+      lastHub = near;
+      if (near < 0) {
+        out.push(t);
+        continue;
+      }
+      // At a center, set the U-turn out beyond its marker: along the way the run came in if
+      // that is clear of other centers, else the nearest angle round the center that is.
+      const [hx, hy] = hubXY[near];
+      const at = (angle: number): ArrowMark => {
+        const r = (angle * Math.PI) / 180;
+        return {
+          x: hx + Math.cos(r) * TURN_CLEAR * k,
+          y: hy + Math.sin(r) * TURN_CLEAR * k,
+          angle,
+        };
+      };
+      const clear = (m: ArrowMark) => {
+        const r = (m.angle * Math.PI) / 180;
+        const midX = m.x - Math.cos(r) * TURN_MID * k;
+        const midY = m.y - Math.sin(r) * TURN_MID * k;
+        return hubXY.every(([x, y]) => Math.hypot(x - midX, y - midY) >= (TURN_R + MARKER_R) * k);
+      };
+      const tries = TURN_TRIES.map((d) => at(t.angle + d));
+      out.push(tries.find(clear) ?? tries[0]);
+    }
+    return out;
+  }, [route, hubXY, k]);
+  const visits = plan.x.visits;
+  if (!visits.length) return null;
+  const heading = endHeading(route, "start", 16 * k);
+  return (
+    <g opacity={focused ? 1 : 0.75}>
+      {turns.map((t, i) => (
+        <g key={i} transform={place(t.x, t.y, k, t.angle)}>
+          <TurnGlyph color={color} />
+        </g>
+      ))}
+      <g transform={place(...hubXY[visits[0].hub], k, heading ?? 0)}>
+        <StartGlyph color={color} pointer={heading !== null} />
+      </g>
+      <g transform={place(...hubXY[visits[visits.length - 1].hub], k)}>
+        <FinishGlyph color={color} />
+      </g>
+    </g>
+  );
+}
 
 function PlanPath({
   common,
   plan,
   color,
   focused,
+  arrowScale,
 }: {
   common: Common;
   plan: OkPlan;
   color: string;
   focused: boolean;
+  /** World units per screen pixel, or 0 for no direction arrows. */
+  arrowScale: number;
 }) {
-  const paths = useMemo(
-    () =>
-      plan.x.segments
-        .filter((segment) => segment.kind !== "wait")
-        .map((segment) => ({
-          d: pathD(segPoints(common, segment)),
-          walk: segment.kind === "walk",
-        })),
-    [common, plan],
-  );
+  const { legs: paths } = usePlanLegs(common, plan);
+  const arrows = useMemo(() => {
+    const k = arrowScale;
+    if (!k) return null;
+    return paths.flatMap((s) =>
+      arrowMarks(s.pts, ARROW_SPACING * k, ARROW_OFFSET * k, ARROW_SPACING * k * 0.4),
+    );
+  }, [paths, arrowScale]);
   return (
     <g>
       {paths.map((s, i) => (
@@ -301,7 +498,133 @@ function PlanPath({
           strokeLinecap="round"
         />
       ))}
+      {arrows && (
+        <g opacity={focused ? 1 : 0.75}>
+          {arrows.map((m, i) => (
+            <path
+              key={`a${i}`}
+              d={ARROW_D}
+              transform={place(m.x, m.y, arrowScale, m.angle)}
+              fill={color}
+              stroke="var(--surface)"
+              strokeWidth={1.2}
+              strokeLinejoin="round"
+              vectorEffect="non-scaling-stroke"
+              paintOrder="stroke"
+            />
+          ))}
+        </g>
+      )}
     </g>
+  );
+}
+
+const place = (x: number, y: number, k: number, angle = 0) =>
+  `translate(${x} ${y}) rotate(${angle}) scale(${k})`;
+
+// Direction glyphs, drawn in screen pixels (scaled by k) with +x the way of travel.
+
+// a notched arrowhead 10px long
+const ARROW_D = "M5,0 L-5,-4.5 L-2.5,0 L-5,4.5 Z";
+
+/** Shared look: a line in the route's color over a wider halo in the map's background. */
+function Haloed({ d, color, width = 2 }: { d: string; color: string; width?: number }) {
+  const common = {
+    d,
+    fill: "none",
+    strokeLinecap: "round",
+    strokeLinejoin: "round",
+    vectorEffect: "non-scaling-stroke",
+  } as const;
+  return (
+    <>
+      <path {...common} stroke="var(--surface)" strokeWidth={width + 2.5} />
+      <path {...common} stroke={color} strokeWidth={width} />
+    </>
+  );
+}
+
+/**
+ * A U-turn whose far end sits at the origin: in along the right-hand arm (+y), round, and back
+ * out along the left (-y), matching the side the direction arrows keep to.
+ */
+function TurnGlyph({ color }: { color: string }) {
+  return (
+    <>
+      <Haloed d="M-11,4.5 L-4.5,4.5 A4.5,4.5 0 0 0 -4.5,-4.5 L-7.5,-4.5" color={color} />
+      <path
+        d="M-12,-4.5 L-7,-8.5 L-7,-0.5 Z"
+        fill={color}
+        stroke="var(--surface)"
+        strokeWidth={1.2}
+        strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
+        paintOrder="stroke"
+      />
+    </>
+  );
+}
+
+/** A ring around the start center with a pointer the way the run leaves it. */
+function StartGlyph({ color, pointer }: { color: string; pointer: boolean }) {
+  return (
+    <>
+      <circle
+        r={12}
+        fill="none"
+        stroke="var(--surface)"
+        strokeWidth={5}
+        vectorEffect="non-scaling-stroke"
+      />
+      <circle
+        r={12}
+        fill="none"
+        stroke={color}
+        strokeWidth={2.5}
+        vectorEffect="non-scaling-stroke"
+      />
+      {pointer && (
+        <path
+          d="M25,0 L11.5,-8 L14,0 L11.5,8 Z"
+          fill={color}
+          stroke="var(--surface)"
+          strokeWidth={2.5}
+          strokeLinejoin="round"
+          vectorEffect="non-scaling-stroke"
+          paintOrder="stroke"
+        />
+      )}
+    </>
+  );
+}
+
+// 3 x 2 checks of the finish flag, flying up and to the left of the pole so the center's
+// label (up and to the right) stays clear.
+const FLAG_CELLS: XY[] = [
+  [-15, -25],
+  [-5, -25],
+  [-10, -20],
+];
+
+/** A checkered flag planted at the finish center. */
+function FinishGlyph({ color }: { color: string }) {
+  return (
+    <>
+      <Haloed d="M0,0 L0,-25" color={color} width={1.8} />
+      <rect
+        x={-15}
+        y={-25}
+        width={15}
+        height={10}
+        fill="var(--surface)"
+        stroke={color}
+        strokeWidth={1.5}
+        vectorEffect="non-scaling-stroke"
+      />
+      {FLAG_CELLS.map(([x, y]) => (
+        <rect key={`${x},${y}`} x={x} y={y} width={5} height={5} fill={color} />
+      ))}
+    </>
   );
 }
 
@@ -434,7 +757,19 @@ function legendItem(key: string | number, color: string, label: string) {
   );
 }
 
-function MapLegend({ common }: { common: Common }) {
+/** A direction glyph for the legend, drawn at screen scale around (0, 0). */
+function glyphItem(key: string, viewBox: string, glyph: ReactNode, label: string) {
+  return (
+    <span key={key} className="inline-flex items-center gap-1.5 text-ink-2">
+      <svg viewBox={viewBox} className="h-3.5 w-auto overflow-visible" aria-hidden="true">
+        {glyph}
+      </svg>
+      {label}
+    </span>
+  );
+}
+
+function MapLegend({ common, arrows }: { common: Common; arrows: boolean }) {
   const plans = useAppStore((s) => s.plans);
   const compare = useAppStore((s) => s.compare);
   const slots = useAppStore((s) => s.slots);
@@ -446,6 +781,13 @@ function MapLegend({ common }: { common: Common }) {
         (id) => plans[id] && legendItem(id, slotColor(slots[id]), planName(common, plans[id])),
       )}
       {focused && legendItem("focus", "var(--ink)", `${planName(common, focused)} (selected)`)}
+      {arrows && (
+        <>
+          {glyphItem("start", "-14 -14 41 28", <StartGlyph color="var(--ink)" pointer />, "Start")}
+          {glyphItem("turn", "-14 -10 17 20", <TurnGlyph color="var(--ink)" />, "Doubles back")}
+          {glyphItem("finish", "-17 -27 19 29", <FinishGlyph color="var(--ink)" />, "Finish")}
+        </>
+      )}
       {legendItem("rail", "var(--rail)", "MetroLink")}
       {legendItem("bus", "var(--net)", "MetroBus")}
     </div>
