@@ -139,7 +139,7 @@ export function arrowMarks(
 }
 
 /** A polyline measured by distance along it, for sampling points and headings. */
-class Measured {
+export class Measured {
   readonly cum: number[] = [0];
   readonly total: number;
   constructor(readonly pts: XY[]) {
