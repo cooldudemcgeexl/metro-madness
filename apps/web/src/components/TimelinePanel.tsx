@@ -21,6 +21,7 @@ export function TimelinePanel() {
   return (
     <Panel
       title="Timeline"
+      resizeId="timeline"
       aside={
         <span className={note}>
           Solid = riding · thin = waiting · dashed = walking · ticks = first visit to a center

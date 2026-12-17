@@ -6,17 +6,21 @@ import {
   useRef,
   useState,
   type CSSProperties,
+  type ReactNode,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import type { Common } from "../data/types.ts";
 import { useElementSize } from "../hooks/useElementSize.ts";
 import { useShownPlans } from "../hooks/useShownPlans.ts";
 import { fmt, fmtS } from "../lib/format.ts";
-import { fitView, pathD, px, segPoints, type ViewBox } from "../lib/geo.ts";
+import { downloadRouteSvg } from "../lib/exportSvg.ts";
+import { hubPoints, legArrows, placeTurns, planLegs, startHeading } from "../lib/direction.ts";
+import { fitView, pathD, px, type ViewBox } from "../lib/geo.ts";
 import type { Visit } from "@metro-madness/router";
 import { hubTitle, planName, reqHubs, shortName, type OkPlan } from "../lib/plan.ts";
 import { slotColor, useAppStore, usePlanColor } from "../store/useAppStore.ts";
 import { useTooltip } from "../store/useTooltip.ts";
+import { ArrowGlyph, FinishGlyph, place, StartGlyph, TurnGlyph } from "./mapGlyphs.tsx";
 import { Panel } from "./Panel.tsx";
 import { cx, focusRing, note } from "./ui.tsx";
 
@@ -27,13 +31,39 @@ const zoomButton = cx(
 
 const MIN_W = 8;
 
+const ARROWS_KEY = "tcr-map-arrows";
+
+// Small pill buttons in the map's header.
+const chip = cx(
+  "inline-flex items-center gap-[5px] rounded-full border border-line bg-surface px-2 pt-[3px] pb-px text-[11px] font-bold tracking-[.04em] text-ink-2 uppercase disabled:opacity-55 aria-pressed:border-accent aria-pressed:text-ink",
+  focusRing,
+);
+
+function readArrowsPref(): boolean {
+  try {
+    return localStorage.getItem(ARROWS_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function MapPanel() {
   const common = useAppStore((s) => s.common);
   const boxRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
-  const { width: boxW } = useElementSize(boxRef);
+  const { width: boxW, height: boxH } = useElementSize(boxRef);
   const [vb, setVb] = useState<ViewBox | null>(null);
   const homeRef = useRef<ViewBox | null>(null);
+  const [arrows, setArrows] = useState(readArrowsPref);
+  const toggleArrows = () =>
+    setArrows((on) => {
+      try {
+        localStorage.setItem(ARROWS_KEY, on ? "0" : "1");
+      } catch {
+        // Storage blocked: the choice lasts until the page reloads.
+      }
+      return !on;
+    });
 
   const fit = useCallback(() => {
     const box = boxRef.current?.getBoundingClientRect();
@@ -48,6 +78,22 @@ export function MapPanel() {
   useEffect(() => {
     if (hasSize) fit();
   }, [fit, hasSize]);
+
+  // When the box changes size (window, column or panel resize), keep the view's center and scale
+  // and show more or less of the map, rather than letterboxing the old view.
+  const lastBox = useRef<{ w: number; h: number } | null>(null);
+  useEffect(() => {
+    const prev = lastBox.current;
+    lastBox.current = boxW && boxH ? { w: boxW, h: boxH } : null;
+    if (!prev || !boxW || !boxH || (prev.w === boxW && prev.h === boxH)) return;
+    setVb((v) => {
+      if (!v) return v;
+      const k = Math.max(v.w / prev.w, v.h / prev.h); // world units per pixel, as drawn
+      const w = boxW * k;
+      const h = boxH * k;
+      return { x: v.x + (v.w - w) / 2, y: v.y + (v.h - h) / 2, w, h };
+    });
+  }, [boxW, boxH]);
 
   const zoomAt = useCallback((f: number, clientX: number, clientY: number) => {
     const svg = svgRef.current;
@@ -133,11 +179,29 @@ export function MapPanel() {
   return (
     <Panel
       title="Map"
-      aside={<span className={note}>Drag to pan. Pinch, ctrl-scroll or the buttons to zoom.</span>}
+      resizeId="map"
+      aside={
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className={note}>Drag to pan. Pinch, ctrl-scroll or the buttons to zoom.</span>
+          <button
+            type="button"
+            aria-pressed={arrows}
+            title="Show small arrows beside each route, pointing the way it travels"
+            className={chip}
+            onClick={toggleArrows}
+          >
+            <svg viewBox="-5 -5 10 10" className="size-2.5" aria-hidden="true">
+              <path d="M-3,-4 L3,0 L-3,4" fill="none" stroke="currentColor" strokeWidth={2} />
+            </svg>
+            Direction
+          </button>
+          <ExportSvgButton />
+        </div>
+      }
       padded={false}
     >
       <div
-        className="relative h-[520px] touch-none overflow-hidden rounded-b-[10px] bg-surface max-[700px]:h-[380px]"
+        className="relative h-[520px] touch-none overflow-hidden rounded-b-[10px] bg-surface group-data-[sized]/panel:h-full! max-[700px]:h-[380px]"
         ref={boxRef}
       >
         {/* Pointer handlers add drag/pinch on top of the zoom buttons, which cover keyboard users. */}
@@ -157,7 +221,7 @@ export function MapPanel() {
           onPointerCancel={onPointerUp}
           onDoubleClick={(e) => zoomAt(0.5, e.clientX, e.clientY)}
         >
-          {common && vb && <MapLayers common={common} k={k} />}
+          {common && vb && <MapLayers common={common} k={k} arrows={arrows} />}
         </svg>
         <div className="absolute top-2.5 right-2.5 flex flex-col gap-1.5">
           <button
@@ -185,14 +249,67 @@ export function MapPanel() {
             Fit
           </button>
         </div>
-        {common && <MapLegend common={common} />}
+        {common && <MapLegend common={common} arrows={arrows} />}
       </div>
     </Panel>
   );
 }
 
+/**
+ * Saves the selected run (or the first one compared) as an SVG, with its route, stations and
+ * direction markers in separate layers.
+ */
+function ExportSvgButton() {
+  const common = useAppStore((s) => s.common);
+  const focus = useAppStore((s) => s.focus);
+  const shown = useShownPlans();
+  const colorOf = usePlanColor();
+  const [busy, setBusy] = useState(false);
+  const plan = shown.find((p) => p.id === focus) ?? shown[0];
+  const onClick = () => {
+    if (!common || !plan) return;
+    setBusy(true);
+    downloadRouteSvg(common, plan, colorOf(plan.id))
+      .catch((error: unknown) => console.error("SVG export failed", error))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <button
+      type="button"
+      className={chip}
+      disabled={!common || !plan || busy}
+      title={
+        plan && common
+          ? `Save ${planName(common, plan)} as an SVG, with the route, stations and direction markers in separate layers`
+          : "Pick a run to export"
+      }
+      onClick={onClick}
+    >
+      <svg viewBox="0 0 10 10" className="size-2.5" aria-hidden="true">
+        <path
+          d="M5,1 L5,6.5 M2.5,4.5 L5,7 L7.5,4.5 M1.5,9 L8.5,9"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={1.6}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      </svg>
+      Export SVG
+    </button>
+  );
+}
+
 // Memoized so panning (which only changes the view box) doesn't re-render the layers.
-const MapLayers = memo(function MapLayers({ common, k }: { common: Common; k: number }) {
+const MapLayers = memo(function MapLayers({
+  common,
+  k,
+  arrows,
+}: {
+  common: Common;
+  k: number;
+  arrows: boolean;
+}) {
   const shown = useShownPlans();
   const focus = useAppStore((s) => s.focus);
   const colorOf = usePlanColor();
@@ -256,35 +373,93 @@ const MapLayers = memo(function MapLayers({ common, k }: { common: Common; k: nu
             plan={p}
             color={colorOf(p.id)}
             focused={p.id === focus}
+            arrowScale={arrows ? k : 0}
           />
         ))}
       </g>
       <HubMarkers common={common} k={k} drawn={drawn} colorOf={colorOf} />
+      {/* Turnarounds, start and finish go over the centers' markers, so nothing hides them. */}
+      {arrows && (
+        <g pointerEvents="none">
+          {drawn.map((p) => (
+            <PlanMarkers
+              key={p.id}
+              common={common}
+              plan={p}
+              color={colorOf(p.id)}
+              focused={p.id === focus}
+              k={k}
+            />
+          ))}
+        </g>
+      )}
     </>
   );
 });
+
+/** A plan's legs as map points (waits dropped) with their path data, and the whole run. */
+function usePlanLegs(common: Common, plan: OkPlan) {
+  return useMemo(() => {
+    const { legs, route } = planLegs(common, plan);
+    return { legs: legs.map((leg) => ({ ...leg, d: pathD(leg.pts) })), route };
+  }, [common, plan]);
+}
+
+/** Where a run starts, finishes and doubles back. */
+function PlanMarkers({
+  common,
+  plan,
+  color,
+  focused,
+  k,
+}: {
+  common: Common;
+  plan: OkPlan;
+  color: string;
+  focused: boolean;
+  k: number;
+}) {
+  const { route } = usePlanLegs(common, plan);
+  const hubXY = useMemo(() => hubPoints(common), [common]);
+  const turns = useMemo(() => placeTurns(route, hubXY, k), [route, hubXY, k]);
+  const visits = plan.x.visits;
+  if (!visits.length) return null;
+  const heading = startHeading(route, k);
+  return (
+    <g opacity={focused ? 1 : 0.75}>
+      {turns.map((t, i) => (
+        <g key={i} transform={place(t.x, t.y, k, t.angle)}>
+          <TurnGlyph color={color} />
+        </g>
+      ))}
+      <g transform={place(...hubXY[visits[0].hub], k, heading ?? 0)}>
+        <StartGlyph color={color} pointer={heading !== null} />
+      </g>
+      <g transform={place(...hubXY[visits[visits.length - 1].hub], k)}>
+        <FinishGlyph color={color} />
+      </g>
+    </g>
+  );
+}
 
 function PlanPath({
   common,
   plan,
   color,
   focused,
+  arrowScale,
 }: {
   common: Common;
   plan: OkPlan;
   color: string;
   focused: boolean;
+  /** World units per screen pixel, or 0 for no direction arrows. */
+  arrowScale: number;
 }) {
-  const paths = useMemo(
-    () =>
-      plan.x.segments
-        .filter((segment) => segment.kind !== "wait")
-        .map((segment) => ({
-          d: pathD(segPoints(common, segment)),
-          walk: segment.kind === "walk",
-        })),
-    [common, plan],
-  );
+  const { legs: paths } = usePlanLegs(common, plan);
+  const arrows = useMemo(() => {
+    return arrowScale ? legArrows(paths, arrowScale) : null;
+  }, [paths, arrowScale]);
   return (
     <g>
       {paths.map((s, i) => (
@@ -301,6 +476,15 @@ function PlanPath({
           strokeLinecap="round"
         />
       ))}
+      {arrows && (
+        <g opacity={focused ? 1 : 0.75}>
+          {arrows.map((m, i) => (
+            <g key={i} transform={place(m.x, m.y, arrowScale, m.angle)}>
+              <ArrowGlyph color={color} />
+            </g>
+          ))}
+        </g>
+      )}
     </g>
   );
 }
@@ -434,7 +618,19 @@ function legendItem(key: string | number, color: string, label: string) {
   );
 }
 
-function MapLegend({ common }: { common: Common }) {
+/** A direction glyph for the legend, drawn at screen scale around (0, 0). */
+function glyphItem(key: string, viewBox: string, glyph: ReactNode, label: string) {
+  return (
+    <span key={key} className="inline-flex items-center gap-1.5 text-ink-2">
+      <svg viewBox={viewBox} className="h-3.5 w-auto overflow-visible" aria-hidden="true">
+        {glyph}
+      </svg>
+      {label}
+    </span>
+  );
+}
+
+function MapLegend({ common, arrows }: { common: Common; arrows: boolean }) {
   const plans = useAppStore((s) => s.plans);
   const compare = useAppStore((s) => s.compare);
   const slots = useAppStore((s) => s.slots);
@@ -446,6 +642,13 @@ function MapLegend({ common }: { common: Common }) {
         (id) => plans[id] && legendItem(id, slotColor(slots[id]), planName(common, plans[id])),
       )}
       {focused && legendItem("focus", "var(--ink)", `${planName(common, focused)} (selected)`)}
+      {arrows && (
+        <>
+          {glyphItem("start", "-14 -14 41 28", <StartGlyph color="var(--ink)" pointer />, "Start")}
+          {glyphItem("turn", "-14 -10 17 20", <TurnGlyph color="var(--ink)" />, "Doubles back")}
+          {glyphItem("finish", "-17 -27 19 29", <FinishGlyph color="var(--ink)" />, "Finish")}
+        </>
+      )}
       {legendItem("rail", "var(--rail)", "MetroLink")}
       {legendItem("bus", "var(--net)", "MetroBus")}
     </div>

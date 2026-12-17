@@ -53,7 +53,7 @@ export function SettingsPanel() {
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
-    void runSearch(false);
+    void runSearch();
   };
 
   return (

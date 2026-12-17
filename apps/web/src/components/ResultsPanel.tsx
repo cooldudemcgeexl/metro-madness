@@ -21,7 +21,7 @@ export function ResultsPanel() {
 
   if (!common || !plans.length) {
     return (
-      <Panel title="Candidate runs" padded={false}>
+      <Panel title="Candidate runs" resizeId="results" padded={false}>
         <div className="px-3.5 py-[18px] text-muted">
           {searching || !common
             ? "Searching the timetable…"
@@ -47,6 +47,7 @@ export function ResultsPanel() {
   return (
     <Panel
       title="Candidate runs"
+      resizeId="results"
       aside={<span className={note}>{plans.length} runs, best per start</span>}
       padded={false}
     >

@@ -21,6 +21,7 @@ import {
   type Plan,
   type Settings,
 } from "../lib/plan.ts";
+import { decodeShare, feedDate, feedId, type Shared } from "../lib/share.ts";
 
 /** Up to three runs can be compared; each holds one color slot. */
 export const MAX_COMPARE = 3;
@@ -67,9 +68,11 @@ interface AppState {
 
   // actions
   init: () => Promise<void>;
+  /** Replace the comparison with the runs from a share link, and take their settings. */
+  openShared: (shared: Shared) => Promise<void>;
   setSettings: (patch: Partial<Settings>) => void;
   setDay: (key: DayKey) => Promise<void>;
-  runSearch: (auto?: boolean) => Promise<void>;
+  runSearch: () => Promise<void>;
   stopSearch: () => void;
   setFocus: (id: number) => void;
   toggleCompare: (id: number) => void;
@@ -83,6 +86,13 @@ function freeSlot(compare: number[], slots: Record<number, number>): number {
   const used = new Set(compare.map((id) => slots[id]));
   for (let i = 0; i < MAX_COMPARE; i++) if (!used.has(i)) return i;
   return -1;
+}
+
+/** The share link in the address bar, if any, taken out so a reload doesn't reopen it. */
+function takeSharedFromUrl(): Shared | null {
+  const shared = decodeShare(location.hash);
+  if (shared) history.replaceState(history.state, "", location.pathname + location.search);
+  return shared;
 }
 
 let initStarted = false;
@@ -114,13 +124,49 @@ export const useAppStore = create<AppState>()(
         return p;
       }
 
-      function receiveResults(
-        ctx: DayCtx,
-        results: TourCandidate[],
-        st: Settings,
-        o: TourOptions,
-        auto: boolean,
-      ) {
+      /**
+       * Rebuild saved or shared runs on the current timetable, as a fresh comparison. Runs that
+       * name a center or day that no longer exists, or no longer finish, are dropped.
+       */
+      async function rebuildRuns(saved: SavedPlan[]) {
+        const common = get().common!;
+        const plans: Record<number, Plan> = {};
+        const compare: number[] = [];
+        const slots: Record<number, number> = {};
+        let nextId = get().nextId;
+        for (const sv of saved) {
+          try {
+            const ctx = await ensureDay(sv.st.day);
+            const st = sanitizeSettings(sv.st);
+            const order = sv.order.map((id) => common.hubs.findIndex((h) => h.id === id));
+            if (order.some((i) => i < 0)) continue; // a hub that no longer exists, or an old index-based save
+            const p = buildPlan(
+              ctx,
+              nextId++,
+              order,
+              sv.t0,
+              st,
+              tourOptions(common, st, ctx.day),
+              sv.label,
+              null,
+            );
+            if (!isOk(p) || compare.length >= MAX_COMPARE) continue;
+            const used = new Set(compare.map((id) => slots[id]));
+            const slot =
+              sv.slot >= 0 && sv.slot < MAX_COMPARE && !used.has(sv.slot)
+                ? sv.slot
+                : freeSlot(compare, slots);
+            plans[p.id] = p;
+            slots[p.id] = slot;
+            compare.push(p.id);
+          } catch {
+            // a run from a day that no longer exists: drop it
+          }
+        }
+        return { plans, compare, slots, nextId };
+      }
+
+      function receiveResults(ctx: DayCtx, results: TourCandidate[], st: Settings, o: TourOptions) {
         const s = get();
         const plans = { ...s.plans };
         let nextId = s.nextId;
@@ -140,13 +186,9 @@ export const useAppStore = create<AppState>()(
           }
           if (isOk(plans[id]) && !ids.includes(id)) ids.push(id);
         }
-        // A search the user started replaces the comparisons with its own top runs. The automatic
-        // search on load keeps comparisons restored from the last visit, filling in only if none.
-        let { compare, slots } = s;
-        if (!auto || !compare.length) {
-          compare = ids.slice(0, MAX_COMPARE);
-          slots = Object.fromEntries(compare.map((id, i) => [id, i]));
-        }
+        // A search replaces the comparisons with its own top runs.
+        const compare = ids.slice(0, MAX_COMPARE);
+        const slots = Object.fromEntries(compare.map((id, i) => [id, i]));
         const focus = ids[0] ?? s.focus;
         // Drop plans nothing refers to any more.
         const keep = new Set<number | null>([...ids, ...compare, focus]);
@@ -193,42 +235,63 @@ export const useAppStore = create<AppState>()(
             return;
           }
 
-          // restore compared runs from the last visit
-          const plans: Record<number, Plan> = {};
-          const compare: number[] = [];
-          const slots: Record<number, number> = {};
-          let nextId = get().nextId;
-          for (const sv of get().savedCompare) {
-            try {
-              const ctx = await ensureDay(sv.st.day);
-              const st = sanitizeSettings(sv.st);
-              const order = sv.order.map((id) => common.hubs.findIndex((h) => h.id === id));
-              if (order.some((i) => i < 0)) continue; // a hub that no longer exists, or an old index-based save
-              const p = buildPlan(
-                ctx,
-                nextId++,
-                order,
-                sv.t0,
-                st,
-                tourOptions(common, st, ctx.day),
-                sv.label,
-                null,
-              );
-              if (!isOk(p) || compare.length >= MAX_COMPARE) continue;
-              const used = new Set(compare.map((id) => slots[id]));
-              const slot =
-                sv.slot >= 0 && sv.slot < MAX_COMPARE && !used.has(sv.slot)
-                  ? sv.slot
-                  : freeSlot(compare, slots);
-              plans[p.id] = p;
-              slots[p.id] = slot;
-              compare.push(p.id);
-            } catch {
-              // a saved run from a day that no longer exists: drop it
-            }
+          // A link pasted into this tab later arrives as a hash change, not a page load.
+          window.addEventListener("hashchange", () => {
+            const shared = takeSharedFromUrl();
+            if (shared) void get().openShared(shared);
+          });
+
+          // No search until the user asks for one: it takes seconds of every core.
+          const shared = takeSharedFromUrl();
+          if (shared) {
+            await get().openShared(shared);
+            set({ restored: true });
+            return;
           }
-          set({ plans, compare, slots, nextId, restored: true });
-          void get().runSearch(true);
+          // restore compared runs from the last visit
+          const runs = await rebuildRuns(get().savedCompare);
+          set({ ...runs, focus: runs.compare[0] ?? null, restored: true });
+        },
+
+        async openShared(shared) {
+          const common = get().common;
+          if (!common) return;
+          if (get().searching) get().stopSearch();
+          const runs = await rebuildRuns(shared.runs.map((run, slot) => ({ ...run, slot })));
+          const ok = runs.compare.length;
+          const total = shared.runs.length;
+          const first = runs.plans[runs.compare[0]];
+          const current = feedId(common);
+          const isOlder = !!shared.feed && shared.feed !== current;
+          if (!ok) {
+            // Nothing to show: keep what was on screen.
+            set({
+              status:
+                `The shared ${total === 1 ? "run" : "runs"} can't be completed on the current timetable, so nothing was changed.` +
+                (isOlder ? ` The link was made on the ${feedDate(shared.feed)} timetable.` : ""),
+            });
+            return;
+          }
+          const older = isOlder
+            ? ` It was made on the ${feedDate(shared.feed)} timetable; times are worked out on the current one (${feedDate(current)}).`
+            : "";
+          const status =
+            `Opened a shared link: ${ok === 1 ? "1 run" : `${ok} runs`}.` +
+            (ok < total
+              ? ` ${total - ok} of ${total} can't be completed on the current timetable.`
+              : "") +
+            older;
+          // The shared runs replace the comparison and the candidate list, and their rules become
+          // the settings, so Find routes carries on from them. The search budget stays the
+          // opener's: it is how long they will wait, not a rule of the run.
+          set({
+            ...runs,
+            results: [],
+            focus: runs.compare[0] ?? null,
+            status,
+            progress: 0,
+            settings: { ...first.st, budget: get().settings.budget },
+          });
         },
 
         setSettings(patch) {
@@ -246,7 +309,7 @@ export const useAppStore = create<AppState>()(
           }
         },
 
-        async runSearch(auto = false) {
+        async runSearch() {
           if (get().searching || !get().common) return;
           const st = get().settings;
           let ctx: DayCtx;
@@ -276,7 +339,7 @@ export const useAppStore = create<AppState>()(
               }),
             onDone: (results) => {
               const secs = ((performance.now() - t0) / 1000).toFixed(1);
-              receiveResults(ctx, results, st, o, auto);
+              receiveResults(ctx, results, st, o);
               set({
                 searching: false,
                 progress: 1,
