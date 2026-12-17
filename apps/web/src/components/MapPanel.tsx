@@ -14,13 +14,22 @@ import { useElementSize } from "../hooks/useElementSize.ts";
 import { useShownPlans } from "../hooks/useShownPlans.ts";
 import { fmt, fmtS } from "../lib/format.ts";
 import { downloadRouteSvg } from "../lib/exportSvg.ts";
-import { hubPoints, legArrows, placeTurns, planLegs, startHeading } from "../lib/direction.ts";
+import {
+  glyphKeepouts,
+  hubPoints,
+  legArrows,
+  placeTurns,
+  placeWalks,
+  planLegs,
+  startHeading,
+  walkDots,
+} from "../lib/direction.ts";
 import { fitView, pathD, px, type ViewBox } from "../lib/geo.ts";
 import type { Visit } from "@metro-madness/router";
 import { hubTitle, planName, reqHubs, shortName, type OkPlan } from "../lib/plan.ts";
 import { slotColor, useAppStore, usePlanColor } from "../store/useAppStore.ts";
 import { useTooltip } from "../store/useTooltip.ts";
-import { ArrowGlyph, FinishGlyph, place, StartGlyph, TurnGlyph } from "./mapGlyphs.tsx";
+import { ArrowGlyph, FinishGlyph, place, StartGlyph, TurnGlyph, WalkGlyph } from "./mapGlyphs.tsx";
 import { Panel } from "./Panel.tsx";
 import { cx, focusRing, note } from "./ui.tsx";
 
@@ -373,26 +382,26 @@ const MapLayers = memo(function MapLayers({
             plan={p}
             color={colorOf(p.id)}
             focused={p.id === focus}
-            arrowScale={arrows ? k : 0}
+            k={k}
+            arrows={arrows}
           />
         ))}
       </g>
       <HubMarkers common={common} k={k} drawn={drawn} colorOf={colorOf} />
-      {/* Turnarounds, start and finish go over the centers' markers, so nothing hides them. */}
-      {arrows && (
-        <g pointerEvents="none">
-          {drawn.map((p) => (
-            <PlanMarkers
-              key={p.id}
-              common={common}
-              plan={p}
-              color={colorOf(p.id)}
-              focused={p.id === focus}
-              k={k}
-            />
-          ))}
-        </g>
-      )}
+      {/* Walkers, turnarounds, start and finish go over the centers' markers, so nothing hides them. */}
+      <g pointerEvents="none">
+        {drawn.map((p) => (
+          <PlanMarkers
+            key={p.id}
+            common={common}
+            plan={p}
+            color={colorOf(p.id)}
+            focused={p.id === focus}
+            k={k}
+            arrows={arrows}
+          />
+        ))}
+      </g>
     </>
   );
 });
@@ -405,61 +414,81 @@ function usePlanLegs(common: Common, plan: OkPlan) {
   }, [common, plan]);
 }
 
-/** Where a run starts, finishes and doubles back. */
+/** A walker by each walk and, with direction markers on, where the run starts, finishes and doubles back. */
 function PlanMarkers({
   common,
   plan,
   color,
   focused,
   k,
+  arrows,
 }: {
   common: Common;
   plan: OkPlan;
   color: string;
   focused: boolean;
   k: number;
+  arrows: boolean;
 }) {
-  const { route } = usePlanLegs(common, plan);
+  const { legs, route } = usePlanLegs(common, plan);
   const hubXY = useMemo(() => hubPoints(common), [common]);
-  const turns = useMemo(() => placeTurns(route, hubXY, k), [route, hubXY, k]);
   const visits = plan.x.visits;
-  if (!visits.length) return null;
-  const heading = startHeading(route, k);
+  const marks = useMemo(() => {
+    const turns = arrows ? placeTurns(route, hubXY, k) : [];
+    const heading = arrows ? startHeading(route, k) : null;
+    const start = visits.length ? hubXY[visits[0].hub] : undefined;
+    const finish = visits.length ? hubXY[visits[visits.length - 1].hub] : undefined;
+    const keepouts = arrows ? glyphKeepouts(start, finish, turns, k) : [];
+    return { turns, heading, start, finish, walks: placeWalks(legs, hubXY, k, keepouts) };
+  }, [legs, route, hubXY, k, arrows, visits]);
+  const { turns, heading, start, finish, walks } = marks;
   return (
     <g opacity={focused ? 1 : 0.75}>
+      {walks.map((w, i) => (
+        <g key={`w${i}`} transform={place(w.x, w.y, k)}>
+          <WalkGlyph color={color} left={w.left} />
+        </g>
+      ))}
       {turns.map((t, i) => (
         <g key={i} transform={place(t.x, t.y, k, t.angle)}>
           <TurnGlyph color={color} />
         </g>
       ))}
-      <g transform={place(...hubXY[visits[0].hub], k, heading ?? 0)}>
-        <StartGlyph color={color} pointer={heading !== null} />
-      </g>
-      <g transform={place(...hubXY[visits[visits.length - 1].hub], k)}>
-        <FinishGlyph color={color} />
-      </g>
+      {arrows && start && (
+        <g transform={place(...start, k, heading ?? 0)}>
+          <StartGlyph color={color} pointer={heading !== null} />
+        </g>
+      )}
+      {arrows && finish && (
+        <g transform={place(...finish, k)}>
+          <FinishGlyph color={color} />
+        </g>
+      )}
     </g>
   );
 }
+
+// Walks are drawn as round dots about this many pixels apart.
+const WALK_DOTS = 8;
 
 function PlanPath({
   common,
   plan,
   color,
   focused,
-  arrowScale,
+  k,
+  arrows: showArrows,
 }: {
   common: Common;
   plan: OkPlan;
   color: string;
   focused: boolean;
-  /** World units per screen pixel, or 0 for no direction arrows. */
-  arrowScale: number;
+  /** World units per screen pixel. */
+  k: number;
+  arrows: boolean;
 }) {
   const { legs: paths } = usePlanLegs(common, plan);
-  const arrows = useMemo(() => {
-    return arrowScale ? legArrows(paths, arrowScale) : null;
-  }, [paths, arrowScale]);
+  const arrows = useMemo(() => (showArrows ? legArrows(paths, k) : null), [paths, k, showArrows]);
   return (
     <g>
       {paths.map((s, i) => (
@@ -469,7 +498,7 @@ function PlanPath({
           fill="none"
           stroke={color}
           strokeWidth={focused ? 4.5 : 3}
-          strokeDasharray={s.walk ? "2 5" : undefined}
+          strokeDasharray={s.walk ? walkDots(s, k, WALK_DOTS) : undefined}
           strokeOpacity={focused ? 0.95 : 0.6}
           vectorEffect="non-scaling-stroke"
           strokeLinejoin="round"
@@ -479,7 +508,7 @@ function PlanPath({
       {arrows && (
         <g opacity={focused ? 1 : 0.75}>
           {arrows.map((m, i) => (
-            <g key={i} transform={place(m.x, m.y, arrowScale, m.angle)}>
+            <g key={i} transform={place(m.x, m.y, k, m.angle)}>
               <ArrowGlyph color={color} />
             </g>
           ))}
@@ -649,6 +678,7 @@ function MapLegend({ common, arrows }: { common: Common; arrows: boolean }) {
           {glyphItem("finish", "-17 -27 19 29", <FinishGlyph color="var(--ink)" />, "Finish")}
         </>
       )}
+      {glyphItem("walk", "-8 -8 16 16", <WalkGlyph color="var(--ink)" />, "Walk")}
       {legendItem("rail", "var(--rail)", "MetroLink")}
       {legendItem("bus", "var(--net)", "MetroBus")}
     </div>

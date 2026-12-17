@@ -1,11 +1,20 @@
-// A run drawn as a standalone SVG for design tools: the route, its stations and its direction
-// markers, each in a layer of its own. Coordinates are plain pixels (no view box scaling), so
+// A run drawn as a standalone SVG for design tools: the route, its stations, its walks and its
+// direction markers, each in a layer of its own, over a hidden layer of the transit network. Coordinates are plain pixels (no view box scaling), so
 // stroke widths and glyph sizes come out as drawn.
 import type { Common } from "../data/types.ts";
-import { hubPoints, legArrows, placeTurns, planLegs, startHeading } from "../lib/direction.ts";
+import {
+  glyphKeepouts,
+  hubPoints,
+  legArrows,
+  placeTurns,
+  placeWalks,
+  planLegs,
+  startHeading,
+  walkDots,
+} from "../lib/direction.ts";
 import { joinLegs, pathD, px, type XY } from "../lib/geo.ts";
 import { shortName, type OkPlan } from "../lib/plan.ts";
-import { ArrowGlyph, FinishGlyph, place, StartGlyph, TurnGlyph } from "./mapGlyphs.tsx";
+import { ArrowGlyph, FinishGlyph, place, StartGlyph, TurnGlyph, WalkGlyph } from "./mapGlyphs.tsx";
 
 export interface RouteSvgColors {
   route: string;
@@ -32,6 +41,8 @@ const PAD_RIGHT = 170;
 // Station markers, as on the map: radius, and label size.
 const MARKER_R = 8;
 const LABEL_SIZE = 11;
+// Walks are drawn as round dots about this many pixels apart.
+const WALK_DOTS = 9;
 const FONT = "Overpass, system-ui, -apple-system, 'Segoe UI', sans-serif";
 const MONO = "'Overpass Mono', ui-monospace, Menlo, monospace";
 
@@ -76,6 +87,7 @@ export function RouteSvg({ common, plan, title, colors }: RouteSvgProps) {
   const heading = startHeading(route, 1);
   const start = stops[0];
   const finish = stops[stops.length - 1];
+  const walkers = placeWalks(legs, stops, 1, glyphKeepouts(start, finish, turns, 1));
 
   return (
     <svg
@@ -87,7 +99,7 @@ export function RouteSvg({ common, plan, title, colors }: RouteSvgProps) {
       <title>{title}</title>
 
       {/* Hidden to start with: turn it on in your editor to see the route against the network. */}
-      <g id="network" data-layer="Street network" style={{ display: "none" }}>
+      <g id="network" data-layer="Transit network" style={{ display: "none" }}>
         {(["bus", "rail"] as const).map((kind) => (
           <g
             key={kind}
@@ -123,7 +135,7 @@ export function RouteSvg({ common, plan, title, colors }: RouteSvgProps) {
                 fill="none"
                 stroke={color}
                 strokeWidth={4.5}
-                strokeDasharray="0.5 8"
+                strokeDasharray={walkDots(leg, 1, WALK_DOTS)}
                 strokeLinejoin="round"
                 strokeLinecap="round"
               />
@@ -198,6 +210,14 @@ export function RouteSvg({ common, plan, title, colors }: RouteSvgProps) {
             );
           })}
         </g>
+      </g>
+
+      <g id="walkers" data-layer="Walk markers">
+        {walkers.map((w, i) => (
+          <g key={i} transform={place(r1(w.x), r1(w.y))}>
+            <WalkGlyph color={color} halo={paper} left={w.left} />
+          </g>
+        ))}
       </g>
 
       <g id="direction" data-layer="Direction markers">

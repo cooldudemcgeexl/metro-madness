@@ -127,3 +127,37 @@ export function FinishGlyph({ color, halo = SURFACE }: GlyphProps) {
     </>
   );
 }
+
+/**
+ * A walker in a round badge, 15px across, facing right (`left` mirrors it). Marks a walk between
+ * stops.
+ */
+export function WalkGlyph({
+  color,
+  halo = SURFACE,
+  left = false,
+}: GlyphProps & { left?: boolean }) {
+  return (
+    <>
+      <circle
+        r={7.5}
+        fill={halo}
+        stroke={color}
+        strokeWidth={1.5}
+        vectorEffect="non-scaling-stroke"
+      />
+      <g transform={left ? "scale(-1 1)" : undefined}>
+        <circle cx={0.9} cy={-4} r={1.45} fill={color} />
+        <path
+          d="M0.4,-2.1 L-0.6,1.4 M-0.6,1.4 L-2.5,4.7 M-0.6,1.4 L0.9,2.7 L1.5,4.9 M0.3,-1.8 L-1.4,-0.7 L-2.3,0.9 M0.3,-1.8 L1.5,-0.4 L2.8,0.1"
+          fill="none"
+          stroke={color}
+          strokeWidth={1.4}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          vectorEffect="non-scaling-stroke"
+        />
+      </g>
+    </>
+  );
+}
