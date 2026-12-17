@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import type { Common } from "../data/types.ts";
+import { downloadText, runFileName } from "./download.ts";
 import { planName, type OkPlan } from "./plan.ts";
 
 // The export is drawn in the light theme's colors whatever the page uses: it is meant to sit on
@@ -67,23 +68,8 @@ export async function routeSvgText(common: Common, plan: OkPlan, color: string):
   );
 }
 
-const slug = (s: string) =>
-  s
-    .toLowerCase()
-    .replaceAll("→", " to ")
-    .replaceAll(/[^a-z0-9]+/g, "-")
-    .replaceAll(/^-|-$/g, "");
-
 /** Downloads the run as `metro-run-<start>-to-<finish>.svg`. */
 export async function downloadRouteSvg(common: Common, plan: OkPlan, color: string) {
   const text = await routeSvgText(common, plan, color);
-  const url = URL.createObjectURL(new Blob([text], { type: "image/svg+xml" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = `metro-run-${slug(planName(common, plan)) || "route"}.svg`;
-  document.body.append(a);
-  a.click();
-  a.remove();
-  // Give the download a moment to start before the URL goes.
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadText(runFileName(common, plan, "svg"), text, "image/svg+xml");
 }

@@ -17,7 +17,7 @@ import {
   type TourOptions,
 } from "@metro-madness/router";
 import type { Common, DayData, Hub } from "../data/types.ts";
-import { dur, fmt, fmtS, parseHHMM, titleCase } from "./format.ts";
+import { parseHHMM, titleCase } from "./format.ts";
 
 export interface Settings {
   day: string;
@@ -210,35 +210,4 @@ export function stopName(C: Common, ref: Place): string {
   if (!("hub" in ref)) return titleCase(C.stops[ref.stop][0]);
   const hub = C.hubs[ref.hub];
   return `${hub.name} ${hub.kind === "station" ? "station" : "TC"}`;
-}
-
-/** Plain-text run sheet for the clipboard. */
-export function itinText(C: Common, dayLabel: string, p: OkPlan): string {
-  const s = p.x.stats;
-  const out = [
-    `${planName(C, p)} | ${dayLabel} | leave ${fmt(s.startTime)}, done ${fmt(s.finishTime)} (${dur(s.elapsedMinutes)})`,
-    "",
-  ];
-  for (const segment of p.x.segments) {
-    if (segment.kind === "ride")
-      out.push(
-        `${fmtS(segment.departure)}  ${routeLabel(C, segment.routeIndex)} → ${towards(segment.headsign)}: ${stopName(C, segment.from)} → ${stopName(C, segment.to)} (arr ${fmtS(segment.arrival)})`,
-      );
-    else if (segment.kind === "walk")
-      out.push(
-        `${fmtS(segment.departure)}  Walk ${stopName(C, segment.from)} → ${stopName(C, segment.to)} (${dur(segment.arrival - segment.departure)})`,
-      );
-  }
-  out.push(
-    "",
-    "Visits: " +
-      p.x.visits
-        .map(
-          (visit) =>
-            `${C.hubs[visit.hub].id} ${fmtS(visit.time)}${visit.kind === "pass" ? "*" : ""}`,
-        )
-        .join(", "),
-    "* ride-through",
-  );
-  return out.join("\n");
 }

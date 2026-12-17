@@ -2,20 +2,14 @@ import { useState } from "react";
 import type { Common } from "../data/types.ts";
 import { useFocusPlan } from "../hooks/useShownPlans.ts";
 import { dur, fmt, fmtS } from "../lib/format.ts";
-import {
-  isOk,
-  itinText,
-  planName,
-  routeLabel,
-  stopName,
-  towards,
-  type OkPlan,
-} from "../lib/plan.ts";
+import { downloadText, runFileName } from "../lib/download.ts";
+import { isOk, planName, routeLabel, stopName, towards, type OkPlan } from "../lib/plan.ts";
+import { runSheetMarkdown } from "../lib/runSheetMarkdown.ts";
 import { hasFixedFinish, type Segment } from "@metro-madness/router";
 import { useAppStore } from "../store/useAppStore.ts";
 import { CompareChip } from "./CompareChip.tsx";
 import { Panel } from "./Panel.tsx";
-import { ShareLinkButton } from "./ShareLinkButton.tsx";
+import { ShareLinkButton, shareUrl } from "./ShareLinkButton.tsx";
 import { Button, cx, mono, note, Pill } from "./ui.tsx";
 
 const stageRow =
@@ -33,12 +27,18 @@ export function RunSheet() {
   const dayLabel = useAppStore((s) => (plan ? s.days[plan.st.day]?.label : undefined)) ?? "";
   const [copied, setCopied] = useState(false);
   const [fallback, setFallback] = useState<string | null>(null);
+  const ok = !!common && isOk(plan);
+  const markdown = () =>
+    common && isOk(plan)
+      ? runSheetMarkdown(common, dayLabel, plan, shareUrl(common, [plan]))
+      : null;
 
   const copy = async () => {
-    if (!common || !isOk(plan)) return;
-    const txt = itinText(common, dayLabel, plan);
+    const txt = markdown();
+    if (txt === null) return;
     try {
       await navigator.clipboard.writeText(txt);
+      setFallback(null);
       setCopied(true);
       setTimeout(() => setCopied(false), 1500);
     } catch {
@@ -47,10 +47,29 @@ export function RunSheet() {
     }
   };
 
+  const download = () => {
+    const txt = markdown();
+    if (txt === null || !common || !plan) return;
+    downloadText(runFileName(common, plan, "md"), txt, "text/markdown");
+  };
+
   const aside = (
     <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-      <Button variant="ghost" onClick={copy}>
-        {copied ? "Copied" : "Copy as text"}
+      <Button
+        variant="ghost"
+        disabled={!ok}
+        title="Copy with a checklist, headings and a link back to this run, for notes apps and chats"
+        onClick={copy}
+      >
+        {copied ? "Copied" : "Copy as Markdown"}
+      </Button>
+      <Button
+        variant="ghost"
+        disabled={!ok}
+        title="Save the run sheet as a Markdown file"
+        onClick={download}
+      >
+        Download Markdown
       </Button>
       <ShareLinkButton
         ids={plan ? [plan.id] : []}
