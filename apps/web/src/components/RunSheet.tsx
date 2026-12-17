@@ -15,6 +15,7 @@ import { hasFixedFinish, type Segment } from "@metro-madness/router";
 import { useAppStore } from "../store/useAppStore.ts";
 import { CompareChip } from "./CompareChip.tsx";
 import { Panel } from "./Panel.tsx";
+import { ShareLinkButton } from "./ShareLinkButton.tsx";
 import { Button, cx, mono, note, Pill } from "./ui.tsx";
 
 const stageRow =
@@ -51,6 +52,10 @@ export function RunSheet() {
       <Button variant="ghost" onClick={copy}>
         {copied ? "Copied" : "Copy as text"}
       </Button>
+      <ShareLinkButton
+        ids={plan ? [plan.id] : []}
+        title="Copy a link that opens this run, with its settings"
+      />
     </div>
   );
 

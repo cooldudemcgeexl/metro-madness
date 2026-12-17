@@ -26,9 +26,14 @@ export function refXY(C: Common, ref: Place): XY {
   return px(s[1], s[2]);
 }
 
-/** Geometry of a ride along its route shape (clipped to the boarded section), or a straight line. */
+/**
+ * Geometry of a ride along its route shape (clipped to the boarded section and run on to the
+ * stops at either end, which sit a little off the shape), or a straight line.
+ */
 export function segPoints(C: Common, segment: Segment): XY[] {
   if (segment.kind === "wait") return [];
+  const from = refXY(C, segment.from);
+  const to = refXY(C, segment.to);
   const shape = segment.kind === "ride" ? C.shapes[segment.shapeIndex] : undefined;
   if (segment.kind === "ride" && shape && segment.shapeEnd > segment.shapeStart) {
     const points: XY[] = [];
@@ -37,10 +42,16 @@ export function segPoints(C: Common, segment: Segment): XY[] {
         points.push(px(...shape.points[pointIndex]));
       }
     });
-    if (points.length >= 2) return points;
+    if (points.length >= 2) {
+      if (!samePoint(points[0], from)) points.unshift(from);
+      if (!samePoint(points[points.length - 1], to)) points.push(to);
+      return points;
+    }
   }
-  return [refXY(C, segment.from), refXY(C, segment.to)];
+  return [from, to];
 }
+
+const samePoint = (a: XY, b: XY) => a[0] === b[0] && a[1] === b[1];
 
 export const pathD = (pts: XY[]) =>
   pts.map((p, i) => `${i ? "L" : "M"}${p[0].toFixed(2)},${p[1].toFixed(2)}`).join("");

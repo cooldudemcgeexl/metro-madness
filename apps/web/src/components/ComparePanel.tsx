@@ -4,6 +4,7 @@ import { dur, fmt } from "../lib/format.ts";
 import { isOk, planName, type OkPlan } from "../lib/plan.ts";
 import { slotColor, useAppStore } from "../store/useAppStore.ts";
 import { Panel } from "./Panel.tsx";
+import { ShareLinkButton } from "./ShareLinkButton.tsx";
 import { cx, note } from "./ui.tsx";
 
 const cell = "border-b border-line px-2.5 pt-[7px] pb-[5px] text-left align-top";
@@ -97,7 +98,16 @@ export function ComparePanel() {
     <Panel
       title="Side by side"
       resizeId="compare"
-      aside={<span className={note}>● marks the best value in each row</span>}
+      aside={
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className={note}>● marks the best value in each row</span>
+          <ShareLinkButton
+            // in color order, so the runs keep their colors when the link is opened
+            ids={[...compare].sort((a, b) => slots[a] - slots[b])}
+            title="Copy a link that opens these runs side by side"
+          />
+        </div>
+      }
       bodyClassName="overflow-x-auto"
     >
       {!common || !plans.length ? (
