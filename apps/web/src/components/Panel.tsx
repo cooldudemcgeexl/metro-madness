@@ -1,6 +1,7 @@
-import { useId, useRef, type ReactNode } from "react";
+import { useContext, useId, useRef, type ReactNode } from "react";
 import { useResizable } from "../hooks/useResizable.ts";
-import { cx } from "./ui.tsx";
+import { CardContext } from "./cardContext.ts";
+import { cx, focusRing } from "./ui.tsx";
 
 interface PanelProps {
   title: string;
@@ -30,23 +31,90 @@ export function Panel({
   children,
 }: PanelProps) {
   const id = useId();
+  const bodyId = useId();
+  // In the right column a panel is a card: it can be collapsed and moved.
+  const card = useContext(CardContext);
+  const collapsed = card?.collapsed ?? false;
   const content = padded ? <div className={cx("p-3.5", bodyClassName)}>{children}</div> : children;
   return (
     <section className="relative rounded-[10px] border border-line bg-surface" aria-labelledby={id}>
-      <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-line px-3.5 pt-3 pb-2.5">
-        <h2 id={id} className="text-xs font-bold tracking-[.09em] text-ink-2 uppercase">
-          {title}
-        </h2>
-        {aside}
+      <div
+        data-card-header
+        className={cx(
+          "flex flex-wrap items-center justify-between gap-2.5 rounded-t-[10px] bg-surface px-3.5 pt-3 pb-2.5",
+          !collapsed && "border-b border-line",
+        )}
+      >
+        <div className="flex items-center gap-1">
+          {card && (
+            <button
+              type="button"
+              {...card.gripProps}
+              className={cx(
+                "-ml-1.5 flex h-6 w-4 cursor-grab touch-none items-center justify-center rounded text-muted hover:text-ink active:cursor-grabbing",
+                focusRing,
+              )}
+            >
+              <GripIcon />
+            </button>
+          )}
+          <h2 id={id} className="text-xs font-bold tracking-[.09em] text-ink-2 uppercase">
+            {card ? (
+              <button
+                type="button"
+                aria-expanded={!collapsed}
+                aria-controls={bodyId}
+                title={collapsed ? "Show" : "Hide"}
+                className={cx(
+                  "inline-flex items-center gap-1.5 rounded uppercase hover:text-ink",
+                  focusRing,
+                )}
+                onClick={card.toggle}
+              >
+                <svg
+                  viewBox="0 0 10 10"
+                  className={cx("size-2.5 transition-transform", collapsed && "-rotate-90")}
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M2,3.5 L5,6.5 L8,3.5"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={1.8}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+                {title}
+              </button>
+            ) : (
+              title
+            )}
+          </h2>
+        </div>
+        {!collapsed && aside}
       </div>
-      {resizeId ? (
-        <ResizableBody id={resizeId} title={title}>
-          {content}
-        </ResizableBody>
-      ) : (
-        content
-      )}
+      {/* Hidden rather than unmounted, so a collapsed card keeps its state (the map's view). */}
+      <div id={bodyId} hidden={collapsed}>
+        {resizeId ? (
+          <ResizableBody id={resizeId} title={title}>
+            {content}
+          </ResizableBody>
+        ) : (
+          content
+        )}
+      </div>
     </section>
+  );
+}
+
+function GripIcon() {
+  return (
+    <svg viewBox="0 0 6 10" className="h-2.5 w-1.5" aria-hidden="true">
+      {[1, 5, 9].flatMap((y) =>
+        [1, 5].map((x) => <circle key={`${x},${y}`} cx={x} cy={y} r={1} fill="currentColor" />),
+      )}
+    </svg>
   );
 }
 

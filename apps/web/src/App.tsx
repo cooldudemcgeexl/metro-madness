@@ -1,11 +1,7 @@
 import { useEffect, useRef, type CSSProperties } from "react";
-import { ComparePanel } from "./components/ComparePanel.tsx";
-import { MapPanel } from "./components/MapPanel.tsx";
-import { MethodPanel } from "./components/MethodPanel.tsx";
+import { CardColumn } from "./components/CardColumn.tsx";
 import { ResultsPanel } from "./components/ResultsPanel.tsx";
-import { RunSheet } from "./components/RunSheet.tsx";
 import { SettingsPanel } from "./components/SettingsPanel.tsx";
-import { TimelinePanel } from "./components/TimelinePanel.tsx";
 import { Tooltip } from "./components/Tooltip.tsx";
 import { cx } from "./components/ui.tsx";
 import { useResizable } from "./hooks/useResizable.ts";
@@ -20,7 +16,7 @@ const RAIL_MIN = 300;
 const railMax = () => Math.min(820, window.innerWidth - 520);
 
 // Layout: a dispatcher's desk. Controls + candidate runs on the left rail; map, timeline,
-// comparison and the run sheet stacked on the right.
+// comparison and the run sheet stacked on the right, as cards the user can reorder and collapse.
 export function App() {
   useEffect(() => {
     void useAppStore.getState().init();
@@ -72,13 +68,7 @@ export function App() {
               )}
             />
           </div>
-          <div className={column}>
-            <MapPanel />
-            <TimelinePanel />
-            <ComparePanel />
-            <RunSheet />
-            <MethodPanel />
-          </div>
+          <CardColumn className={column} />
         </div>
       </div>
       <footer className="mb-5 text-center text-sm text-muted italic">
